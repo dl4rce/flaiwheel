@@ -27,6 +27,7 @@ from .bootstrap import (
 from .code_analyzer import CodebaseAnalyzer, format_codebase_report
 from .config import Config
 from .frontmatter import RELATION_KEYS, emit as emit_frontmatter, parse_file
+from .git_validation import validate_git_remote
 from .indexer import _iter_docs
 from .project import ProjectConfig, ProjectRegistry, ProjectContext
 from .telemetry import TelemetryStore
@@ -1462,6 +1463,17 @@ def create_mcp_server(
 
         _set_active(mcp_ctx, name)
 
+        warning = ""
+        if ctx.merged_config.git_auto_push and ctx.merged_config.git_repo_url:
+            try:
+                validation_error = validate_git_remote(
+                    ctx.merged_config.docs_path, ctx.merged_config.git_branch
+                )
+            except Exception:
+                validation_error = "Git remote validation could not complete; auto-push may fail."
+            if validation_error:
+                warning = f"\n\nWarning: {validation_error}"
+
         return (
             f"Project **{name}** created and indexed "
             f"({ctx.indexer.stats['total_chunks']} chunks).\n"
@@ -1470,6 +1482,7 @@ def create_mcp_server(
             f"- `search_docs('...')` to query the knowledge base\n"
             f"- `write_bugfix_summary(...)` after every bugfix\n"
             f"- `git_pull_reindex()` after pushing docs to the knowledge repo"
+            f"{warning}"
         )
 
     @mcp.tool()

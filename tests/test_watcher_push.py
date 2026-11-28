@@ -135,6 +135,63 @@ def test_push_ok_reports_files(repo):
     assert health.status["last_push_ok"] is True
 
 
+def test_failed_push_retries_with_backoff_and_recovers(repo, tmp_path, monkeypatch):
+    health = HealthTracker()
+    w = _make_watcher(repo, health=health, gitleaks_mode="off", git_sync_interval=10)
+    clock = [100.0]
+    monkeypatch.setattr("flaiwheel.watcher.time.monotonic", lambda: clock[0])
+    _run(repo, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    (repo / "new.md").write_text("content\n")
+
+    for _ in range(3):
+        assert w.push_pending()["status"] == "failed"
+    assert health.status["push_failures_consecutive"] == 3
+    assert health.status["next_push_retry_at"] is not None
+    assert "deferred" in w.push_pending()["error"]
+    assert health.status["push_failures_consecutive"] == 3
+
+    # New writes are committed locally, but must not bypass the push cooldown.
+    (repo / "another.md").write_text("more\n")
+    assert "deferred" in w.push_pending()["error"]
+    assert not subprocess.run(["git", "-C", str(repo), "status", "--porcelain"],
+                              capture_output=True, text=True, check=True).stdout
+    _run(repo, "remote", "set-url", "origin", str(tmp_path / "remote.git"))
+    clock[0] += 20
+    assert w.push_pending()["status"] == "ok"
+    assert health.status["push_failures_consecutive"] == 0
+    assert health.status["next_push_retry_at"] is None
+    assert subprocess.run(["git", "-C", str(repo), "rev-list", "--count", "@{u}..HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip() == "0"
+
+
+@pytest.mark.skipif(not _gitleaks_available(), reason="gitleaks not installed")
+def test_pending_manual_commit_with_secret_is_not_pushed(repo):
+    (repo / "leak.md").write_text(f"export GITHUB_TOKEN={FAKE_PAT}\n")
+    _run(repo, "add", "leak.md")
+    _run(repo, "commit", "-m", "manual change")
+    result = _make_watcher(repo, gitleaks_mode="block").push_pending()
+    assert result["status"] == "blocked"
+    assert subprocess.run(["git", "-C", str(repo), "rev-list", "--count", "@{u}..HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip() == "1"
+
+
+def test_resolved_local_commit_failure_clears_health(repo):
+    health = HealthTracker()
+    w = _make_watcher(repo, health=health, gitleaks_mode="off")
+    for _ in range(3):
+        health.record_push(ok=False, error="commit failed")
+    assert w.push_pending()["status"] == "noop"
+    assert health.status["push_failures_consecutive"] == 0
+
+
+def test_retry_unpushed_commits_after_watcher_restart(repo, tmp_path):
+    _run(repo, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    (repo / "pending.md").write_text("pending\n")
+    assert _make_watcher(repo, gitleaks_mode="off").push_pending()["status"] == "failed"
+    _run(repo, "remote", "set-url", "origin", str(tmp_path / "remote.git"))
+    assert _make_watcher(repo, gitleaks_mode="off").push_pending()["status"] == "ok"
+
+
 def test_push_failure_is_reported_not_swallowed(repo):
     """The core regression: a rejected push must surface as failed."""
     health = HealthTracker()

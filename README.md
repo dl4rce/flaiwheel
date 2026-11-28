@@ -525,7 +525,7 @@ docker build -t flaiwheel:latest /tmp/flaiwheel-build
 docker run --rm --entrypoint sh flaiwheel:latest -c \
   'python -c "from flaiwheel.server import create_mcp_server; import flaiwheel; print(flaiwheel.__version__)"'
 
-docker run -d \
+docker run -d --init \
   --name flaiwheel \
   -p 8080:8080 \
   -p 8081:8081 \
@@ -539,6 +539,20 @@ docker run -d \
 > the old container instead of removing it (`docker rename flaiwheel flaiwheel-rollback`)
 > so you can restore it instantly if the new one fails its health check. Confirm every
 > knowledge repo is pushed (`git rev-list --count @{u}..HEAD` → `0`) before swapping.
+
+Run the service with Docker `--init` (or Compose `init: true`) to reap orphaned
+children. Existing containers must be recreated to enable it. After three failed
+pushes, retries back off exponentially up to one hour; `/health?project=NAME`
+shows the failure count and `next_push_retry_at`. Changes continue to be committed
+locally during the delay and are retried later; do not discard the volumes.
+Setup checks remote reachability and performs a noninteractive push dry-run, but
+success does **not** prove write access or that a remote is not archived: a
+no-op dry-run may not exercise authorization or server hooks.
+
+On Linux, `/health` includes `zombie_count` for the processes visible in the
+container's PID namespace (`null` if unavailable); 500 or more logs a warning.
+This is not a host-wide metric. Monitor host zombie counts separately. An init
+can reap adopted orphans, but cannot reap a live process's children for it.
 
 ### 3. Connect your AI agent
 
@@ -596,7 +610,7 @@ container.
 To serve a shared or LAN instance, allowlist the hostname you connect with:
 
 ```bash
-docker run -d --name flaiwheel -p 8080:8080 -p 8081:8081 \
+docker run -d --init --name flaiwheel -p 8080:8080 -p 8081:8081 \
   -v flaiwheel-data:/data -v flaiwheel-docs:/docs \
   -e MCP_SSE_ALLOWED_HOSTS=flaiwheel.example.com,flaiwheel.lan \
   flaiwheel:latest
@@ -721,7 +735,7 @@ verification.
 Set a certificate and key and the endpoint is served over HTTPS directly:
 
 ```bash
-docker run -d --name flaiwheel -p 8080:8080 -p 8081:8081 \
+docker run -d --init --name flaiwheel -p 8080:8080 -p 8081:8081 \
   -v flaiwheel-data:/data -v flaiwheel-docs:/docs \
   -v /etc/ssl/flaiwheel:/certs:ro \
   -e MCP_SSE_ALLOWED_HOSTS=flaiwheel.example.com \

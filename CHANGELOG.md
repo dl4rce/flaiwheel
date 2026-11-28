@@ -7,6 +7,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.16.1] — 2026-11-28 — Git sync and process hardening
+
+### Fixed
+
+- Run installer-created containers with Docker's init process to reap adopted orphan processes. Existing containers require recreation; Compose deployments should set `init: true`.
+- Back off repeated failed auto-pushes, expose the failure state and next retry in `/health`, and retry committed changes after a failed push without requiring another edit. Changes continue to be committed locally during the cooldown. Scan pending commits before retrying when gitleaks is enabled.
+- Warn during new-project setup when a bounded, noninteractive Git reachability or push dry-run check fails. A successful dry-run cannot guarantee write permission or detect every archived repository.
+- Report visible Linux PID-namespace zombies in `/health` and warn at 500; monitor the host independently. Git subprocess calls already use `subprocess.run()`; no global `waitpid(-1)` is used because it could steal a subprocess owned by another thread.
+
+### Upgrading
+
+- Rebuild the image and recreate the service with an init reaper while preserving configuration, `/data` and `/docs`; keep a rollback container and backup. Restarting an existing container does not enable `--init`.
+
 ## [3.16.0] — 2026-10-26 — Dependency security refresh
 
 ### Security

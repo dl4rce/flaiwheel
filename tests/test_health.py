@@ -1,6 +1,13 @@
 """Tests for the HealthTracker."""
+import logging
 import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
+from fastapi.testclient import TestClient
+
+from flaiwheel import health as health_module
 from flaiwheel.health import PUSH_FAILURE_THRESHOLD
 
 
@@ -158,3 +165,63 @@ class TestThreadSafety:
 
         assert health.status["searches_total"] == 1000
         assert health.status["searches_hits"] == 1000
+
+
+class TestZombieMonitoring:
+    def test_proc_parsing_and_vanished_process(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(health_module.sys, "platform", "linux")
+        for pid, stat in [("1", b"1 (normal) S 0"),
+                          ("2", b"2 (name ) with spaces) Z 1"),
+                          ("3", b"3 (other) Z 1")]:
+            (tmp_path / pid).mkdir()
+            (tmp_path / pid / "stat").write_bytes(stat)
+        (tmp_path / "4").mkdir()  # Process disappeared before reading stat.
+        (tmp_path / "not-a-pid").mkdir()
+        assert health_module.count_zombies(tmp_path) == 2
+
+    def test_unavailable_proc_and_invalid_stat(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(health_module.sys, "platform", "darwin")
+        assert health_module.count_zombies(tmp_path) is None
+        monkeypatch.setattr(health_module.sys, "platform", "linux")
+        assert health_module.count_zombies(tmp_path / "missing") is None
+        (tmp_path / "1").mkdir()
+        (tmp_path / "1" / "stat").write_text("malformed")
+        assert health_module.count_zombies(tmp_path) is None
+
+    def test_inaccessible_stat_is_unknown(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(health_module.sys, "platform", "linux")
+        (tmp_path / "1").mkdir()
+        (tmp_path / "1" / "stat").mkdir()
+        assert health_module.count_zombies(tmp_path) is None
+
+    def test_warning_once_per_elevated_episode(self, monkeypatch, caplog):
+        samples = iter([499, 500, 501, None, 500, 499, 500])
+        monkeypatch.setattr(health_module, "count_zombies", lambda: next(samples))
+        monitor = health_module.ZombieMonitor()
+        with caplog.at_level(logging.WARNING, logger=health_module.__name__):
+            assert [monitor.count() for _ in range(7)] == [499, 500, 501, None, 500, 499, 500]
+        assert len(caplog.records) == 2
+
+    @pytest.mark.parametrize("project,has_default,expected_status", [
+        (None, False, "ok"), (None, True, "ok"),
+        ("example", True, "ok"), ("missing", False, "error"),
+    ])
+    @pytest.mark.parametrize("count", [17, None])
+    def test_health_response_includes_count(self, monkeypatch, project, has_default, expected_status, count):
+        from flaiwheel.web import create_web_app
+
+        monkeypatch.setattr(health_module, "count_zombies", lambda: count)
+        tracker = health_module.HealthTracker()
+        tracker.record_index(ok=True)
+        ctx = SimpleNamespace(name="example", health=tracker,
+                              indexer=SimpleNamespace(collection=SimpleNamespace(count=lambda: 1)))
+        registry = Mock()
+        registry.resolve.side_effect = lambda name: ctx if has_default and name == "example" else None
+        registry.get_default.return_value = ctx if has_default else None
+        registry.all.return_value = [ctx] if has_default else []
+        registry.__len__ = Mock(return_value=int(has_default))
+        app = create_web_app(Mock(), registry, threading.Lock(), Mock())
+        response = TestClient(app).get("/health", params={"project": project} if project else {})
+        assert response.status_code == 200
+        assert response.json()["status"] == expected_status
+        assert response.json()["zombie_count"] == count

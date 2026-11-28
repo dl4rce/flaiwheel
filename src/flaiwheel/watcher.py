@@ -15,10 +15,10 @@ import subprocess
 import tempfile
 import time
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .config import Config
-from .health import HealthTracker
+from .health import PUSH_FAILURE_THRESHOLD, HealthTracker
 from .indexer import DocsIndexer
 from .logutil import diag
 from .quality import KnowledgeQualityChecker
@@ -40,6 +40,9 @@ class GitWatcher:
         self.quality_checker = quality_checker
         self._running = False
         self._thread: threading.Thread | None = None
+        self._push_lock = threading.Lock()
+        self._push_failures = 0
+        self._next_push_at = 0.0
 
     def clone_if_needed(self) -> bool:
         if not self.config.git_repo_url:
@@ -92,13 +95,25 @@ class GitWatcher:
         """
         if not self.config.git_auto_push or not self.config.git_repo_url:
             return {"status": "disabled", "files": 0, "error": None}
-        try:
-            return self._push_local_changes()
-        except Exception as e:
-            if self.health:
-                self.health.record_push(ok=False, error=str(e))
-            diag(f"Warning: Auto-push failed: {e}")
-            return {"status": "failed", "files": 0, "error": str(e)}
+        with self._push_lock:
+            try:
+                return self._push_local_changes()
+            except Exception as e:
+                if self.health:
+                    self.health.record_push(ok=False, error=str(e))
+                diag(f"Warning: Auto-push failed: {e}")
+                return {"status": "failed", "files": 0, "error": str(e)}
+
+    def _record_push_failure(self, error: str):
+        self._push_failures += 1
+        retry_at = None
+        if self._push_failures >= PUSH_FAILURE_THRESHOLD:
+            exponent = min(self._push_failures - PUSH_FAILURE_THRESHOLD + 1, 16)
+            delay = min(max(self.config.git_sync_interval, 1) * 2 ** exponent, 3600)
+            self._next_push_at = time.monotonic() + delay
+            retry_at = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
+        if self.health:
+            self.health.record_push(ok=False, error=error, retry_at=retry_at)
 
     def _push_local_changes(self) -> dict:
         """Detect uncommitted changes, commit + push them."""
@@ -110,6 +125,8 @@ class GitWatcher:
             ["git", "-C", str(git_dir), "status", "--porcelain"],
             capture_output=True, text=True, timeout=10,
         )
+        if status.returncode != 0:
+            raise RuntimeError("git status failed: " + (status.stderr or "unknown error").strip())
         if not status.stdout.strip():
             # "Nothing to commit" is exactly where an already-diverged repo
             # hides: no push is attempted, so no push can fail, so nothing is
@@ -117,6 +134,13 @@ class GitWatcher:
             div = self.check_divergence(fetch=False)
             if self.health:
                 self.health.record_divergence(div)
+            if div.get("status") == "ahead" or (self._push_failures and div.get("status") == "diverged"):
+                return self._push_commits(git_dir, 0)
+            if div.get("status") == "synced":
+                self._push_failures = 0
+                self._next_push_at = 0.0
+                if self.health and self.health.status["push_failures_consecutive"]:
+                    self.health.record_push(ok=True)
             return {"status": "noop", "files": 0, "error": None, "divergence": div}
 
         docs_path = Path(self.config.docs_path)
@@ -179,23 +203,40 @@ class GitWatcher:
             diag(f"Warning: git commit failed: {err}")
             return {"status": "failed", "files": len(files), "error": err}
 
-        push_result = subprocess.run(
-            ["git", "-C", str(git_dir), "push"],
-            capture_output=True, text=True, timeout=30,
-        )
+        return self._push_commits(git_dir, len(files), scan)
+
+    def _push_commits(self, git_dir: Path, file_count: int, scan: dict | None = None) -> dict:
+        if time.monotonic() < self._next_push_at:
+            return {"status": "failed", "files": file_count,
+                    "error": "Push retry deferred after repeated failures; changes remain local."}
+        pending_scan = self._scan_pending_commits(git_dir)
+        if pending_scan:
+            if self.health:
+                self.health.record_push(ok=False, error=pending_scan)
+            return {"status": "blocked", "files": file_count,
+                    "error": pending_scan, "findings": []}
+        try:
+            push_result = subprocess.run(
+                ["git", "-C", str(git_dir), "push"],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self._record_push_failure(str(exc))
+            return {"status": "failed", "files": file_count, "error": str(exc)}
         if push_result.returncode != 0:
             err = push_result.stderr.strip()
-            if self.health:
-                self.health.record_push(ok=False, error=err)
+            self._record_push_failure(err)
             diag(f"Warning: git push failed: {err}")
             # A rejected push is the classic symptom of a diverged clone; say so
             # instead of leaving the caller to guess from the git error.
             div = self.check_divergence(fetch=False)
             if self.health:
                 self.health.record_divergence(div)
-            return {"status": "failed", "files": len(files), "error": err,
+            return {"status": "failed", "files": file_count, "error": err,
                     "divergence": div}
 
+        self._push_failures = 0
+        self._next_push_at = 0.0
         if self.health:
             self.health.record_push(ok=True)
         # The push exited 0 — confirm it actually landed. No fetch needed: the
@@ -203,10 +244,11 @@ class GitWatcher:
         div = self.check_divergence(fetch=False)
         if self.health:
             self.health.record_divergence(div)
-        diag(f"Pushed {len(files)} file(s) to remote")
+        diag(f"Pushed pending commits ({file_count} new file(s)) to remote")
         return {
-            "status": "ok", "files": len(files), "error": None,
-            "scan": scan["status"], "findings": scan["findings"],
+            "status": "ok", "files": file_count, "error": None,
+            "scan": scan["status"] if scan else ("off" if self.config.gitleaks_mode == "off" else "clean"),
+            "findings": scan["findings"] if scan else [],
             "divergence": div,
         }
 
@@ -306,6 +348,35 @@ class GitWatcher:
         return None
 
     # ── Secret scanning ──────────────────────────────
+
+    def _scan_pending_commits(self, git_dir: Path) -> str | None:
+        if self.config.gitleaks_mode == "off":
+            return None
+        upstream = subprocess.run(
+            ["git", "-C", str(git_dir), "rev-parse", "--verify", "@{u}"],
+            capture_output=True, timeout=10,
+        )
+        revision_range = "@{u}..HEAD" if upstream.returncode == 0 else "HEAD"
+        cmd = ["gitleaks", "git", str(git_dir), "--no-banner", "--redact",
+               "--log-opts", revision_range]
+        if (git_dir / ".gitleaks.toml").exists():
+            cmd += ["--config", str(git_dir / ".gitleaks.toml")]
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True, text=True, timeout=300,
+            )
+        except FileNotFoundError:
+            diag("Warning: gitleaks not installed — pending commits were NOT scanned")
+            return None
+        except (OSError, subprocess.TimeoutExpired):
+            return "Pending commits could not be scanned; push blocked."
+        if result.returncode:
+            if self.config.gitleaks_mode == "warn" and result.returncode == 1:
+                diag("Warning: gitleaks reported findings in pending commits (mode=warn)")
+                return None
+            return "Pending commit scan found potential secrets or failed; push blocked."
+        return None
 
     def _run_gitleaks_on_staged(self, git_dir: Path) -> list[dict]:
         """Materialise the staged blobs to a temp dir and run ``gitleaks dir``.
@@ -574,7 +645,7 @@ class GitWatcher:
             time.sleep(self.config.git_sync_interval)
             try:
                 if self.config.git_auto_push:
-                    self._push_local_changes()
+                    self.push_pending()
 
                 if self.pull_and_check():
                     diag("Changes detected, reindexing...")

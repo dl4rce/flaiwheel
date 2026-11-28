@@ -6,7 +6,9 @@
 Centralized health/status tracker – shared across indexer, watcher, web UI.
 Thread-safe, no external dependencies.
 """
+import logging
 import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +21,56 @@ PUSH_FAILURE_THRESHOLD = 3
 # Divergence states that mean knowledge is NOT reaching the remote. "behind" is
 # absent on purpose: it is the normal state between two pulls.
 UNHEALTHY_DIVERGENCE = ("diverged", "ahead", "no-upstream")
+
+ZOMBIE_WARNING_THRESHOLD = 500
+logger = logging.getLogger(__name__)
+
+
+def count_zombies(proc_root: Path = Path("/proc")) -> int | None:
+    """Count zombies visible in this /proc mount's PID namespace, not the host.
+
+    A disappearing process is normal; inaccessible or malformed entries make
+    the count unavailable rather than silently undercounting.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        count = 0
+        for entry in proc_root.iterdir():
+            if not entry.name.isascii() or not entry.name.isdigit():
+                continue
+            try:
+                stat = (entry / "stat").read_bytes()
+            except FileNotFoundError:
+                continue
+            # The parenthesized command can itself contain spaces and ')'.
+            end = stat.rfind(b")")
+            fields = stat[end + 1:].split() if end >= 0 else []
+            if not fields or len(fields[0]) != 1:
+                return None
+            count += fields[0] == b"Z"
+        return count
+    except OSError:
+        return None
+
+
+class ZombieMonitor:
+    """Warn once per elevated episode; an unknown sample does not reset it."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._warned = False
+
+    def count(self) -> int | None:
+        with self._lock:
+            count = count_zombies()
+            if count is not None:
+                if count >= ZOMBIE_WARNING_THRESHOLD and not self._warned:
+                    logger.warning("High zombie process count in visible PID namespace: %d", count)
+                    self._warned = True
+                elif count < ZOMBIE_WARNING_THRESHOLD:
+                    self._warned = False
+            return count
 
 
 class HealthTracker:
@@ -43,6 +95,7 @@ class HealthTracker:
             # so one blip and a repo that has been failing for weeks look
             # identical. Count the streak so persistent failure can escalate.
             "push_failures_consecutive": 0,
+            "next_push_retry_at": None,
 
             # A repo can be perfectly "healthy" by every push/index metric and
             # still be silently disconnected from its remote — no push is
@@ -92,11 +145,12 @@ class HealthTracker:
             self._data["last_pull_changed"] = changed
             self._data["last_pull_error"] = error
 
-    def record_push(self, ok: bool, error: str | None = None):
+    def record_push(self, ok: bool, error: str | None = None, retry_at: str | None = None):
         with self._lock:
             self._data["last_push_at"] = datetime.now(timezone.utc).isoformat()
             self._data["last_push_ok"] = ok
             self._data["last_push_error"] = error
+            self._data["next_push_retry_at"] = retry_at
             if ok:
                 self._data["push_failures_consecutive"] = 0
             else:

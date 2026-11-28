@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from .auth import AuthManager
 from .bootstrap import KnowledgeBootstrap
 from .config import LOCAL_MODELS, RERANKER_MODELS, Config
+from .health import PUSH_FAILURE_THRESHOLD, ZombieMonitor
 from .project import ProjectConfig, ProjectContext, ProjectRegistry, merge_config
 
 
@@ -120,6 +121,7 @@ def create_web_app(
         description="Self-improving knowledge base for AI coding agents",
     )
     security = HTTPBasic(auto_error=False)
+    zombie_monitor = ZombieMonitor()
 
     def require_auth(
         request: Request,
@@ -155,14 +157,16 @@ def create_web_app(
     async def health_check(project: Optional[str] = Query(None)):
         from . import __version__
 
+        zombie_count = zombie_monitor.count()
         if project:
             ctx = registry.resolve(project)
             if not ctx:
-                return {"status": "error", "message": f"Project '{project}' not found"}
+                return {"status": "error", "message": f"Project '{project}' not found", "zombie_count": zombie_count}
             status = ctx.health.status
             return {
                 "status": "ok" if ctx.health.is_healthy else "degraded",
                 "version": __version__,
+                "zombie_count": zombie_count,
                 "project": ctx.name,
                 "chunks": ctx.indexer.collection.count(),
                 "last_index_at": status.get("last_index_at"),
@@ -172,6 +176,8 @@ def create_web_app(
                 "last_push_ok": status.get("last_push_ok"),
                 "last_push_error": status.get("last_push_error"),
                 "push_failures_consecutive": status.get("push_failures_consecutive", 0),
+                "sync_status": "error" if status.get("push_failures_consecutive", 0) >= PUSH_FAILURE_THRESHOLD else "ok",
+                "next_push_retry_at": status.get("next_push_retry_at"),
                 "divergence_status": status.get("divergence_status"),
                 "commits_ahead": status.get("commits_ahead", 0),
                 "commits_behind": status.get("commits_behind", 0),
@@ -199,6 +205,7 @@ def create_web_app(
             return {
                 "status": "ok" if all_healthy else "degraded",
                 "version": __version__,
+                "zombie_count": zombie_count,
                 "project": default.name,
                 "project_count": len(registry),
                 "chunks": default.indexer.collection.count(),
@@ -209,6 +216,8 @@ def create_web_app(
                 "last_push_ok": status.get("last_push_ok"),
                 "last_push_error": status.get("last_push_error"),
                 "push_failures_consecutive": status.get("push_failures_consecutive", 0),
+                "sync_status": "error" if status.get("push_failures_consecutive", 0) >= PUSH_FAILURE_THRESHOLD else "ok",
+                "next_push_retry_at": status.get("next_push_retry_at"),
                 "divergence_status": status.get("divergence_status"),
                 "commits_ahead": status.get("commits_ahead", 0),
                 "commits_behind": status.get("commits_behind", 0),
@@ -226,7 +235,7 @@ def create_web_app(
             }
 
         from . import __version__ as v
-        return {"status": "ok", "version": v, "project_count": 0}
+        return {"status": "ok", "version": v, "zombie_count": zombie_count, "project_count": 0}
 
     @app.get("/api/health")
     async def health_detail(
