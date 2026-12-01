@@ -34,4 +34,5 @@ jobs:
         timeout-minutes: 25
         env:
           FLAIWHEEL_LOCAL_E2E: "1"
-        run: uv run pytest tests/integration/test_local_service.py -q -s --tb=short
+          FLAIWHEEL_USABILITY_E2E: "1"
+        run: uv run pytest tests/integration/test_local_service.py tests/integration/test_usability_e2e.py -q -s --tb=short

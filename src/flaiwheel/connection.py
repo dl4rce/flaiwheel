@@ -91,12 +91,13 @@ class BearerMiddleware:
         await self.app(scope, receive, send)
 
 
-def connection_info(config: Config) -> dict:
+def connection_info(config: Config, *, hostname: str = "localhost") -> dict:
     scheme = "https" if config.sse_tls_auto or config.sse_tls_configured else "http"
+    host = f"[{hostname}]" if ":" in hostname and not hostname.startswith("[") else hostname
     result = {
         "mode": config.connection_mode,
-        "mcp_url": config.external_mcp_url or f"{scheme}://localhost:{config.sse_port}/sse",
-        "web_url": config.external_web_url or f"{scheme if config.connection_mode == 'remote' else 'http'}://localhost:{config.web_port}",
+        "mcp_url": config.external_mcp_url or f"{scheme}://{host}:{config.sse_port}/sse",
+        "web_url": config.external_web_url or f"{scheme if config.connection_mode == 'remote' else 'http'}://{host}:{config.web_port}",
         "bearer_required": config.mcp_auth_required,
         "client_ready": False,
         "warning": ("Legacy profile: exposure/authentication unchanged. Review host publications and TLS."

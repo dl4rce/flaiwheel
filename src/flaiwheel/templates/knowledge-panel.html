@@ -1,62 +1,100 @@
 <section id="knowledge-panel" class="card" aria-labelledby="knowledge-heading">
     <h2 id="knowledge-heading">Knowledge Health</h2>
-    <p>Lifecycle and revision-bound human review for this project's local Markdown documents. Agent proposals request review; they never confirm knowledge.</p>
-    <div class="form-group">
-        <label for="knowledge-scope">Document scope</label>
-        <select id="knowledge-scope">
-            <option value="current">Current (active, without warnings)</option>
-            <option value="all">All lifecycle statuses</option>
-        </select>
-        <label for="knowledge-filter">Review filter</label>
-        <select id="knowledge-filter">
-            <option value="all">All review states</option>
-            <option value="overdue">Review overdue</option>
-            <option value="needs_review">Needs review</option>
-        </select>
-        <button id="knowledge-refresh" class="btn" type="button">Refresh knowledge</button>
+    <p>Start with work that needs a decision. Documents without a human review are not automatically urgent.</p>
+    <div class="summary-grid" aria-label="Project knowledge counts">
+        <div class="stat-chip"><strong id="knowledge-count-attention">—</strong><span>Needs attention</span></div>
+        <div class="stat-chip"><strong id="knowledge-count-all">—</strong><span>Documents</span></div>
+        <div class="stat-chip"><strong id="knowledge-count-unverified">—</strong><span>Unverified — not automatically urgent</span></div>
     </div>
+    <div id="knowledge-toolbar" class="form-group">
+        <label for="knowledge-filter">Show</label>
+        <select id="knowledge-filter">
+            <option value="attention">Needs attention</option>
+            <option value="needs_review">Review requested</option>
+            <option value="conflicts">Conflicting decisions</option>
+            <option value="warnings">Data warnings</option>
+            <option value="overdue">Review overdue</option>
+            <option value="changed">Changed after verification</option>
+        </select>
+        <button id="knowledge-refresh" class="btn" type="button">Refresh</button>
+    </div>
+    <details id="knowledge-search" class="progressive-details">
+        <summary>Search all documents</summary>
+        <form id="knowledge-search-form">
+            <div class="form-group">
+                <label for="knowledge-query">Title, path or owner</label><input id="knowledge-query" type="search" maxlength="500">
+                <label for="knowledge-search-filter">Include</label>
+                <select id="knowledge-search-filter">
+                    <option value="all">All documents</option>
+                    <option value="unverified">Unverified</option>
+                    <option value="verified">Human-reviewed at snapshot</option>
+                    <option value="inactive">No longer current</option>
+                </select>
+                <button class="btn" type="submit">Search</button>
+                <button id="knowledge-back" class="btn" type="button">Back to needs attention</button>
+            </div>
+        </form>
+        <p>Search loads only when requested. Counts cover the whole project; results are snapshot metadata, not current verification. Open a document for a live check.</p>
+    </details>
     <p id="knowledge-status" role="status" aria-live="polite" aria-atomic="true">Select a project to load knowledge.</p>
-    <div class="knowledge-table-wrap" tabindex="0" role="region" aria-label="Knowledge documents, scroll horizontally if needed">
+    <div class="knowledge-table-wrap" tabindex="0" role="region" aria-label="Knowledge review tasks">
         <table>
-            <caption>Local knowledge documents</caption>
-            <thead><tr><th scope="col">Document</th><th scope="col">Lifecycle</th><th scope="col">Verification</th><th scope="col">Review due</th><th scope="col">Owner</th></tr></thead>
+            <caption id="knowledge-caption">Needs attention — up to 25 at a time</caption>
+            <thead><tr><th scope="col">Document</th><th scope="col">Why this is here</th><th scope="col">Next action</th></tr></thead>
             <tbody id="knowledge-documents"></tbody>
         </table>
     </div>
+    <div class="knowledge-pagination" aria-label="Knowledge pages">
+        <button id="knowledge-previous" class="btn" type="button" disabled>Previous</button>
+        <span id="knowledge-page"></span>
+        <button id="knowledge-next" class="btn" type="button" disabled>Next</button>
+    </div>
     <section id="knowledge-detail" hidden aria-labelledby="knowledge-document-heading">
         <h3 id="knowledge-document-heading" tabindex="-1">Selected document</h3>
-        <dl>
-            <dt>Path</dt><dd id="knowledge-path"></dd>
-            <dt>Exact revision (SHA-256)</dt><dd><code id="knowledge-revision"></code></dd>
-            <dt>Lifecycle / verification</dt><dd id="knowledge-state"></dd>
-            <dt>Replacement</dt><dd id="knowledge-replacement-current"></dd>
-            <dt>Owner / review due</dt><dd id="knowledge-owner-current"></dd>
-        </dl>
-        <h4>Reasons and warnings</h4>
+        <p id="knowledge-path"></p>
+        <h4>Why review this?</h4>
         <ul id="knowledge-reasons"></ul>
-        <h4>Document content (plain text)</h4>
-        <pre id="knowledge-content" tabindex="0" aria-label="Selected document plain text"></pre>
-        <h4>Pending agent proposals — not human confirmation</h4>
-        <ul id="knowledge-proposals"></ul>
-        <h4>Human admin review</h4>
-        <p id="knowledge-review-help">Review the exact revision above before submitting. Admin Basic authentication is required even in local mode, using the browser's native authentication. No credentials or actor identity are collected here. Outdated documents remain excluded from current knowledge until a human confirms them again; editing alone does not clear invalidation.</p>
-        <p>Optional owner and due date apply to this review; leaving them blank clears previous review metadata. A replacement must be an existing local Markdown path.</p>
+        <h4>Evidence / excerpt</h4>
+        <pre id="knowledge-excerpt" tabindex="0" aria-label="Selected document excerpt"></pre>
+        <ul id="knowledge-proposals" aria-label="Pending proposals — not human confirmation"></ul>
+        <details id="knowledge-full-text" class="progressive-details">
+            <summary>Read full document</summary>
+            <pre id="knowledge-content" tabindex="0" aria-label="Selected document plain text"></pre>
+        </details>
+        <h4>Your decision</h4>
+        <p id="knowledge-review-help">Check the source before deciding. Each decision applies to the exact loaded document and review history; a changed document must be reopened. Admin Basic authentication is required. Agent proposals never confirm knowledge. Later closes this detail without saving a decision.</p>
         <form id="knowledge-review-form" aria-describedby="knowledge-review-help">
             <fieldset id="knowledge-review-fields" disabled>
-                <legend>Review this revision</legend>
-                <div class="form-group"><label for="knowledge-reason">Reason (required)</label><textarea id="knowledge-reason" required maxlength="16000" rows="3"></textarea></div>
-                <div class="form-group"><label for="knowledge-replacement">Replacement path (optional, only for Mark outdated)</label><input id="knowledge-replacement" type="text" maxlength="4096" placeholder="architecture/replacement.md"></div>
-                <div class="form-group"><label for="knowledge-owner">Owner (optional)</label><input id="knowledge-owner" type="text" maxlength="1000"></div>
-                <div class="form-group"><label for="knowledge-due">Review due (optional, local date and time)</label><input id="knowledge-due" type="datetime-local"></div>
-                <button class="btn" type="submit" name="decision" value="verify">Confirm current</button>
+                <legend>Review this document</legend>
+                <div class="form-group"><label for="knowledge-reason">Reason (required)</label><textarea id="knowledge-reason" required maxlength="16000" rows="2"></textarea></div>
+                <details id="knowledge-review-options" class="progressive-details">
+                    <summary>Optional replacement, owner and next review date</summary>
+                    <p>Existing owner and review date are preserved unless edited. To clear either value, open these options and delete it before saving. Dates display in local time; an untouched date keeps its exact saved value. A replacement must be an existing local Markdown path.</p>
+                    <div class="form-group"><label for="knowledge-replacement">Replacement path (only for No longer valid)</label><input id="knowledge-replacement" type="text" maxlength="4096" placeholder="architecture/replacement.md"></div>
+                    <div class="form-group"><label for="knowledge-owner">Owner</label><input id="knowledge-owner" type="text" maxlength="1000"></div>
+                    <div class="form-group"><label for="knowledge-due">Next review (local date and time)</label><input id="knowledge-due" type="datetime-local"></div>
+                </details>
+                <button class="btn" type="submit" name="decision" value="verify">Still correct</button>
+                <button class="btn" type="submit" name="decision" value="outdated">No longer valid</button>
                 <button class="btn" type="submit" name="decision" value="needs_review">Needs review</button>
-                <button class="btn" type="submit" name="decision" value="outdated">Mark outdated</button>
             </fieldset>
+            <button id="knowledge-later" class="btn" type="button">Later</button>
         </form>
-        <h4>Review and proposal history</h4>
-        <p>Events distinguish agent proposals from authenticated human decisions. Each event records its reviewed revision.</p>
-        <p id="knowledge-history-status" role="status" aria-live="polite"></p>
-        <ol id="knowledge-history"></ol>
+        <details id="knowledge-advanced" class="progressive-details">
+            <summary>Advanced: exact revision and lifecycle</summary>
+            <dl>
+                <dt>Exact revision (SHA-256)</dt><dd><code id="knowledge-revision"></code></dd>
+                <dt>Lifecycle / verification (live at open)</dt><dd id="knowledge-state"></dd>
+                <dt>Replacement</dt><dd id="knowledge-replacement-current"></dd>
+                <dt>Owner / review due</dt><dd id="knowledge-owner-current"></dd>
+            </dl>
+        </details>
+        <details id="knowledge-history-details" class="progressive-details">
+            <summary>Review and proposal history</summary>
+            <p>Loaded on demand. Human decisions and agent requests are separate events.</p>
+            <p id="knowledge-history-status" role="status" aria-live="polite"></p>
+            <ol id="knowledge-history"></ol>
+        </details>
     </section>
 </section>
 <style>

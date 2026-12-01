@@ -43,8 +43,13 @@ def test_compute_impact_metrics_from_events(tmp_path):
     metrics = store.compute_impact_metrics(project="demo", days=30)
     assert metrics["search_hits"] >= 1
     assert metrics["guardrail_violations_found"] >= 4
-    assert metrics["regressions_avoided"] >= 1
-    assert metrics["estimated_time_saved_minutes"] > 0
+    assert metrics["findings"]["reported_fixed"] == 1
+    assert metrics["reported_duration"]["difference_minutes"] == 10
+    assert metrics["reported_duration"]["count"] == 1
+    assert metrics["effort_range"]["low_hours"] is None
+    assert metrics["reuse"]["coverage"]["total_tasks"] == 0
+    assert metrics["regressions_avoided"] is None
+    assert metrics["estimated_time_saved_minutes"] is None
 
 
 # ── Cold-start mirror persistence ─────────────────────

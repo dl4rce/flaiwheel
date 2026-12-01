@@ -24,12 +24,14 @@ Telemetry has two storage tiers:
 
 Events (``events.jsonl``) are intentionally *not* mirrored — they would
 make commit history noisy and they are only used for the rolling
-``impact-metrics`` window, which gracefully degrades to zero when missing.
+``impact-metrics`` window. Missing assessments remain unknown, not zero savings.
 """
 
 import json
+import math
 import threading
 import time
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -68,9 +70,19 @@ def _project_defaults() -> dict[str, int | str]:
     }
 
 
+# Explicit choices, never defaults or empirical benchmarks.
+EFFORT_SCENARIOS = {
+    "lookup": (1, 5),
+    "context": (5, 20),
+    "solution": (15, 60),
+    "debug": (30, 120),
+}
+MAX_EFFORT_MINUTES = 10080  # One week per assessed task.
+MAX_DURATION_MINUTES = 525600  # One year per reported task duration.
+MAX_FINDINGS = 1000000
+
+
 class TelemetryStore:
-    LOOKUP_MINUTES_PER_HIT = 2.5
-    PREMERGE_FIX_MINUTES = 15.0
 
     def __init__(self, vectorstore_path: str):
         root = Path(vectorstore_path) / "telemetry"
@@ -236,76 +248,251 @@ class TelemetryStore:
             # the data. Try again on the next save.
             return False
 
-    def append_event(self, event_type: str, project: str, payload: dict[str, Any]) -> None:
-        event = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "event_type": event_type,
-            "project": project or "_default",
-            **payload,
-        }
+    def append_event(self, event_type: str, project: str, payload: dict[str, Any]) -> dict:
+        """Append an event with an immutable, server-owned ordering envelope."""
         with self._lock:
+            event = {
+                **payload,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "event_id": uuid4().hex,
+                "event_type": event_type,
+                "project": project or "_default",
+            }
             with self._events_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(event, sort_keys=True) + "\n")
+                f.write(json.dumps(event, sort_keys=True, allow_nan=False) + "\n")
+        return event
+
+    @staticmethod
+    def _identity(value: Any) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise ValueError("Invalid project or task identity")
+        if any(ord(c) < 32 for c in value):
+            raise ValueError("Invalid project or task identity")
+        return value.strip()
+
+    @staticmethod
+    def _minutes(value: Any, maximum: float) -> float:
+        if type(value) not in (int, float) or not 0 <= value <= maximum or not math.isfinite(value):
+            raise ValueError("Invalid minute range")
+        return float(value)
+
+    @classmethod
+    def _assessment_payload(cls, task_id, assessment, effort_low_minutes=None,
+                            effort_high_minutes=None, scenario=None) -> dict:
+        task_id = cls._identity(task_id)
+        if assessment not in ("useful", "not_useful", "not_assessed"):
+            raise ValueError("Invalid assessment")
+        if scenario is not None:
+            if not isinstance(scenario, str) or scenario not in EFFORT_SCENARIOS:
+                raise ValueError("Invalid illustrative scenario")
+            if effort_low_minutes is not None or effort_high_minutes is not None:
+                raise ValueError("Choose a scenario or an explicit range, not both")
+            effort_low_minutes, effort_high_minutes = EFFORT_SCENARIOS[scenario]
+        has_range = effort_low_minutes is not None or effort_high_minutes is not None
+        if has_range:
+            if assessment == "not_assessed":
+                raise ValueError("An effort range requires an assessment")
+            low = cls._minutes(effort_low_minutes, MAX_EFFORT_MINUTES)
+            high = cls._minutes(effort_high_minutes, MAX_EFFORT_MINUTES)
+            if low > high:
+                raise ValueError("Invalid minute range")
+            if assessment == "not_useful" and high != 0:
+                raise ValueError("Positive effort avoided requires useful knowledge")
+        else:
+            low = high = None
+        return {"task_id": task_id, "assessment": assessment,
+                "effort_low_minutes": low, "effort_high_minutes": high,
+                "scenario": scenario}
+
+    def record_task(self, project: str, task_id: str) -> dict:
+        """Register a task explicitly; arbitrary reads do not enter coverage."""
+        return self.append_event("task_recorded", self._identity(project),
+                                 {"task_id": self._identity(task_id)})
+
+    def record_assessment(self, project: str, task_id: str, assessment: str,
+                          effort_low_minutes: float | None = None,
+                          effort_high_minutes: float | None = None,
+                          scenario: str | None = None, *,
+                          human_confirmed: bool = False) -> dict:
+        """Replace a task's assessment. Human provenance is a trusted caller decision.
+
+        HTTP callers must use the admin-review dependency, never a body field,
+        to enable human_confirmed. No free-text prompts or source snippets persist.
+        """
+        payload = self._assessment_payload(task_id, assessment, effort_low_minutes,
+                                           effort_high_minutes, scenario)
+        payload["basis"] = "human_confirmed" if human_confirmed else "agent_reported"
+        return self.append_event("task_assessment", self._identity(project), payload)
+
+    def record_ci_report(self, project: str, task_id: str | None = None,
+                         violations_found: int = 0, violations_blocking: int = 0,
+                         violations_fixed_before_merge: int = 0,
+                         cycle_time_baseline_minutes: float | None = None,
+                         cycle_time_actual_minutes: float | None = None) -> dict:
+        payload = {}
+        if task_id is not None:
+            payload["task_id"] = self._identity(task_id)
+        for name, value in (("violations_found", violations_found),
+                            ("violations_blocking", violations_blocking),
+                            ("violations_fixed_before_merge", violations_fixed_before_merge)):
+            if type(value) is not int or not 0 <= value <= MAX_FINDINGS:
+                raise ValueError("Invalid finding count")
+            payload[name] = value
+        for name, value in (("cycle_time_baseline_minutes", cycle_time_baseline_minutes),
+                            ("cycle_time_actual_minutes", cycle_time_actual_minutes)):
+            if value is not None:
+                payload[name] = self._minutes(value, MAX_DURATION_MINUTES)
+        return self.append_event("ci_guardrail_report", self._identity(project), payload)
 
     def compute_impact_metrics(self, project: str | None, days: int = 30) -> dict[str, Any]:
-        window_days = max(1, min(int(days), 365))
+        return self._aggregate_impact(self._iter_events(project), project, days)
+
+    @classmethod
+    def empty_impact_metrics(cls, project: str | None = None, days: int = 30) -> dict[str, Any]:
+        """The unknown-evidence response for integrations without a telemetry store."""
+        return cls._aggregate_impact([], project, days)
+
+    @classmethod
+    def _aggregate_impact(cls, events, project, days) -> dict[str, Any]:
+        """Report evidence, not ROI. Task cohorts use their first explicit record.
+
+        Corrections are latest-wins as of now, even when appended out of file
+        order. They do not move a task into a newer cohort. Legacy unlinked CI
+        reports remain report counts; no distinct task or causal claim is inferred.
+        """
+        if type(days) is not int or not 1 <= days <= 365:
+            raise ValueError("Invalid impact window")
         now = datetime.now(timezone.utc)
-        cutoff = now - timedelta(days=window_days)
-
-        search_events = 0
-        search_hits = 0
-
-        ci_reports = 0
-        violations_found = 0
-        violations_blocking = 0
-        violations_fixed = 0
-        observed_cycle_saved_minutes = 0.0
-
-        for event in self._iter_events(project):
-            ts = self._parse_ts(event.get("timestamp"))
-            if ts is None or ts < cutoff:
+        cutoff = now - timedelta(days=days)
+        search_events = search_hits = ci_reports = 0
+        tasks: dict[tuple[str, str], datetime] = {}
+        assessments: dict[tuple[str, str], tuple] = {}
+        linked_reports: dict[tuple[str, str], tuple] = {}
+        unlinked_reports = []
+        seen_ids = set()
+        for position, event in enumerate(events):
+            ts = cls._parse_ts(event.get("timestamp"))
+            if ts is None or ts > now:
                 continue
-
-            event_type = event.get("event_type", "")
-            if event_type == "search_result":
+            event_id = event.get("event_id")
+            if isinstance(event_id, str) and event_id:
+                identity = (str(event.get("project", "")), event_id)
+                if identity in seen_ids:
+                    continue
+                seen_ids.add(identity)
+            else:
+                event_id = f"legacy-{position:020d}"
+            order = (ts, event_id)
+            kind = event.get("event_type")
+            if kind == "search_result" and ts >= cutoff:
                 search_events += 1
-                if bool(event.get("hit")):
-                    search_hits += 1
-            elif event_type == "ci_guardrail_report":
+                search_hits += event.get("hit") is True
+            if kind == "ci_guardrail_report" and ts >= cutoff:
                 ci_reports += 1
-                found = self._int(event.get("violations_found", 0))
-                blocking = self._int(event.get("violations_blocking", 0))
-                fixed = self._int(event.get("violations_fixed_before_merge", 0))
-                violations_found += found
-                violations_blocking += blocking
-                violations_fixed += fixed
+            if kind not in ("task_recorded", "task_assessment", "ci_guardrail_report"):
+                continue
+            try:
+                task_id = cls._identity(event.get("task_id"))
+                name = cls._identity(event.get("project"))
+            except ValueError:
+                if kind == "ci_guardrail_report" and ts >= cutoff:
+                    unlinked_reports.append(event)
+                continue
+            key = (name, task_id)
+            if kind == "task_assessment":
+                try:
+                    # Stored scenario ranges have already been expanded by the writer.
+                    cls._assessment_payload(task_id, event.get("assessment"),
+                        event.get("effort_low_minutes"), event.get("effort_high_minutes"))
+                    if event.get("basis") not in ("human_confirmed", "agent_reported"):
+                        continue
+                except (ValueError, TypeError):
+                    continue
+                if key not in assessments or order > assessments[key][0]:
+                    assessments[key] = (order, event)
+            tasks[key] = min(tasks.get(key, ts), ts)
+            if kind == "ci_guardrail_report":
+                if key not in linked_reports or order > linked_reports[key][0]:
+                    linked_reports[key] = (order, event)
 
-                baseline = self._float_or_none(event.get("cycle_time_baseline_minutes"))
-                actual = self._float_or_none(event.get("cycle_time_actual_minutes"))
-                if baseline is not None and actual is not None and baseline > actual:
-                    observed_cycle_saved_minutes += (baseline - actual)
-
-        lookup_saved = search_hits * self.LOOKUP_MINUTES_PER_HIT
-        premerge_saved = violations_fixed * self.PREMERGE_FIX_MINUTES
-        estimated_total = observed_cycle_saved_minutes + lookup_saved + premerge_saved
-
+        cohort = sorted(key for key, first in tasks.items() if first >= cutoff)
+        latest = [assessments[key][1] for key in cohort if key in assessments]
+        assessed = [e for e in latest if e["assessment"] != "not_assessed"]
+        useful = sum(e["assessment"] == "useful" for e in assessed)
+        ranged = [e for e in assessed if e.get("effort_low_minutes") is not None]
+        low = sum(e["effort_low_minutes"] for e in ranged) if ranged else None
+        high = sum(e["effort_high_minutes"] for e in ranged) if ranged else None
+        basis_counts = {basis: sum(e["basis"] == basis for e in assessed)
+                        for basis in ("human_confirmed", "agent_reported")}
+        range_basis = {basis: sum(e["basis"] == basis for e in ranged)
+                       for basis in basis_counts}
+        reports = unlinked_reports + [linked_reports[key][1] for key in cohort if key in linked_reports]
+        found = blocking = fixed = 0
+        differences = []
+        for event in reports:
+            found += cls._count(event.get("violations_found"))
+            blocking += cls._count(event.get("violations_blocking"))
+            fixed += cls._count(event.get("violations_fixed_before_merge"))
+            baseline = cls._float_or_none(event.get("cycle_time_baseline_minutes"))
+            actual = cls._float_or_none(event.get("cycle_time_actual_minutes"))
+            if (baseline is not None and actual is not None
+                    and 0 <= baseline <= MAX_DURATION_MINUTES
+                    and 0 <= actual <= MAX_DURATION_MINUTES):
+                differences.append(baseline - actual)
+        coverage = {"assessed_tasks": len(assessed), "total_tasks": len(cohort),
+                    "label": f"{len(assessed)} of {len(cohort)} assessed"}
         return {
-            "project": project or "all",
-            "window_days": window_days,
-            "search_events": search_events,
-            "search_hits": search_hits,
-            "ci_reports": ci_reports,
-            "guardrail_violations_found": violations_found,
-            "guardrail_violations_blocking": violations_blocking,
-            "regressions_avoided": violations_fixed,
-            "cycle_time_minutes_saved_observed": round(observed_cycle_saved_minutes, 2),
-            "estimated_time_saved_minutes": round(estimated_total, 2),
-            "estimated_time_saved_hours": round(estimated_total / 60.0, 2),
-            "assumptions": {
-                "lookup_minutes_per_search_hit": self.LOOKUP_MINUTES_PER_HIT,
-                "minutes_saved_per_premerge_guardrail_fix": self.PREMERGE_FIX_MINUTES,
+            "project": project or "all", "window_days": days,
+            "activity": {"search_events": search_events, "search_hits": search_hits,
+                         "ci_reports": ci_reports, "evidence": "Operational activity, not time saved"},
+            "reuse": {"label": "Useful knowledge reused", "useful_tasks": useful,
+                      "not_useful_tasks": len(assessed) - useful,
+                      "not_assessed_tasks": len(cohort) - len(assessed),
+                      "status": "assessed" if assessed else "not_assessed",
+                      "coverage": coverage, "basis_counts": basis_counts},
+            "findings": {"label": "Findings fixed before merge", "reported_fixed": fixed,
+                         "reported_found": found, "reported_blocking": blocking,
+                         "report_count": len(reports), "evidence": "Reported counts, not regressions avoided",
+                         "unlinked_report_count": len(unlinked_reports)},
+            "effort_range": {"label": "Estimated effort avoided",
+                             "status": "estimated" if ranged else "not_assessed",
+                             "low_minutes": low, "high_minutes": high,
+                             "low_hours": round(low / 60, 4) if low is not None else None,
+                             "high_hours": round(high / 60, 4) if high is not None else None,
+                             "range_tasks": len(ranged), "coverage": coverage,
+                             "basis_counts": range_basis,
+                             "evidence": "Optional reported estimates; not measured or causal savings"},
+            "reported_duration": {"label": "Reported task duration difference",
+                                  "count": len(differences),
+                                  "difference_minutes": round(sum(differences), 2) if differences else None,
+                                  "evidence": "Baseline minus actual, including negatives; not causal; never added to effort"},
+            "methodology": {
+                "version": 2,
+                "task_identity": "Exact project + stable task_id; search activity never creates tasks",
+                "window": "Tasks first explicitly recorded in window; latest assessment/report as of now; corrections do not reset task date",
+                "corrections": "Latest server timestamp, then event_id; one assessment and CI report per task",
+                "coverage": "Useful and not useful are assessed; not assessed is excluded from assessed coverage",
+                "effort": "Sum explicit ranges on latest assessed tasks only; missing ranges excluded, never extrapolated",
+                "scenarios": {key: {"low_minutes": value[0], "high_minutes": value[1]}
+                              for key, value in EFFORT_SCENARIOS.items()},
+                "scenario_evidence": "Illustrative user-selected scenarios, NOT benchmarks; no automatic choice",
+                "legacy_ci": "Without stable task IDs, reports cannot be task-deduplicated",
+                "legacy_estimates": "unsupported; deprecated savings and regressions_avoided are null",
             },
+            # Keep operational keys for existing callers, never legacy ROI conversions.
+            "search_events": search_events, "search_hits": search_hits, "ci_reports": ci_reports,
+            "guardrail_violations_found": found, "guardrail_violations_blocking": blocking,
+            "regressions_avoided": None, "cycle_time_minutes_saved_observed": None,
+            "estimated_time_saved_minutes": None, "estimated_time_saved_hours": None,
+            "assumptions": {"status": "unsupported", "lookup_minutes_per_search_hit": None,
+                            "minutes_saved_per_premerge_guardrail_fix": None},
         }
+
+    @staticmethod
+    def _count(value: Any) -> int:
+        if type(value) is not int or not 0 <= value <= MAX_FINDINGS:
+            return 0
+        return value
 
     def _iter_events(self, project: str | None):
         with self._lock:
@@ -353,10 +540,11 @@ class TelemetryStore:
     @staticmethod
     def _float_or_none(value: Any) -> float | None:
         try:
-            if value is None:
+            if value is None or isinstance(value, bool):
                 return None
-            return float(value)
-        except (TypeError, ValueError):
+            result = float(value)
+            return result if math.isfinite(result) else None
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod

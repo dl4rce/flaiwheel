@@ -32,6 +32,8 @@ from .config import LOCAL_MODELS, RERANKER_MODELS, Config
 from .health import PUSH_FAILURE_THRESHOLD, ZombieMonitor
 from .knowledge_api import create_knowledge_router
 from .facts_api import create_facts_router
+from .impact_api import create_impact_router
+from .telemetry import TelemetryStore
 from .git_auth import GitProvider
 from .project import ProjectConfig, ProjectContext, ProjectRegistry, merge_config
 
@@ -126,6 +128,7 @@ def create_web_app(
     get_impact_metrics: callable = None,
     record_ci_guardrail: callable = None,
     reset_telemetry: callable = None,
+    impact_store: TelemetryStore | None = None,
 ) -> FastAPI:
     """Factory: returns a FastAPI app backed by a ProjectRegistry."""
 
@@ -176,6 +179,11 @@ def create_web_app(
 
     app.include_router(create_knowledge_router(registry, require_admin_review, require_auth))
     app.include_router(create_facts_router(registry, require_auth))
+    if impact_store is not None:
+        app.include_router(create_impact_router(
+            impact_store, require_auth, require_admin_review,
+            project_exists=lambda name: registry.get(name) is not None,
+        ))
     app.include_router(create_sharing_router(
         registry, registry.bugfix_sharing, require_admin_review, require_auth
     ))
@@ -303,6 +311,10 @@ def create_web_app(
                 "<!-- FACTS_PANEL -->",
                 (template_path.parent / "facts-panel.html").read_text(encoding="utf-8"),
             )
+            html = html.replace(
+                "<!-- IMPACT_PANEL -->",
+                (template_path.parent / "impact-panel.html").read_text(encoding="utf-8"),
+            )
             return HTMLResponse(html)
         return HTMLResponse("<h1>Template not found</h1>", status_code=500)
 
@@ -321,14 +333,21 @@ def create_web_app(
         script = Path(__file__).parent / "templates" / "facts-panel.js"
         return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
 
+    @app.get("/impact-panel.js")
+    async def impact_panel_script(_user: str = Depends(require_auth)):
+        script = Path(__file__).parent / "templates" / "impact-panel.js"
+        return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
+
     @app.get("/brand.css")
     async def brand_stylesheet(_user: str = Depends(require_auth)):
         stylesheet = Path(__file__).parent / "templates" / "brand.css"
         return Response(stylesheet.read_text(encoding="utf-8"), media_type="text/css")
 
     @app.get("/api/connection")
-    async def get_connection(_user: str = Depends(require_auth)):
-        return connection_info(global_config)
+    async def get_connection(request: Request, _user: str = Depends(require_auth)):
+        # Legacy deployments may predate canonical external URLs. Use the actual
+        # request hostname for display only, never proxy headers or an auth decision.
+        return connection_info(global_config, hostname=request.url.hostname or "localhost")
 
     @app.get("/api/connection/ca.pem")
     async def download_ca(_user: str = Depends(require_auth)):
@@ -538,20 +557,8 @@ def create_web_app(
     ):
         if get_impact_metrics:
             return get_impact_metrics(project=project, days=days)
-        return {
-            "project": project or "all",
-            "window_days": days,
-            "search_events": 0,
-            "search_hits": 0,
-            "ci_reports": 0,
-            "guardrail_violations_found": 0,
-            "guardrail_violations_blocking": 0,
-            "regressions_avoided": 0,
-            "cycle_time_minutes_saved_observed": 0.0,
-            "estimated_time_saved_minutes": 0.0,
-            "estimated_time_saved_hours": 0.0,
-            "assumptions": {},
-        }
+        return TelemetryStore.empty_impact_metrics(project, days)
+
 
     @app.post("/api/telemetry/reset")
     async def reset_telemetry_endpoint(

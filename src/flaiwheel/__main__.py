@@ -211,6 +211,7 @@ def main():
             get_impact_metrics=mcp_server.get_impact_metrics,
             record_ci_guardrail=mcp_server.record_ci_guardrail_report,
             reset_telemetry=mcp_server.reset_project_telemetry,
+            impact_store=mcp_server.impact_store,
         )
 
         def run_web():

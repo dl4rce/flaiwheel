@@ -1,4 +1,5 @@
 """Standalone HTTP contracts with real project-local facts and lifecycle files."""
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import threading
@@ -227,6 +228,93 @@ def test_verification_comes_from_human_lifecycle_not_fact_frontmatter(api):
     ("/conflicts", {"predicate": ["x"] * 51})])
 def test_read_query_work_bounds(api, endpoint, params):
     assert get(api[0], endpoint, **params).status_code == 422
+
+
+def test_system_view_reads_one_coherent_review_snapshot(api, monkeypatch):
+    client, _ = api
+    for number in range(3):
+        post(client, object=f"host-{number}:80")
+    original = KnowledgeLifecycle._read_events
+    reads = []
+
+    def read_once(self):
+        reads.append(self.root)
+        return original(self)
+
+    monkeypatch.setattr(KnowledgeLifecycle, "_read_events", read_once)
+    response = get(client, view="system")
+    assert response.status_code == 200 and len(response.json()["facts"]) == 3
+    assert len(reads) == 1
+
+
+def test_system_view_is_server_bounded_without_changing_legacy_contract(api):
+    client, contexts = api
+    store = FactStore(contexts["one"].merged_config.docs_path)
+    for number in range(27):
+        store.create_fact(**{**BODY, "object": f"host-{number}:80"})
+    legacy = get(client).json()
+    assert len(legacy["facts"]) == 27 and not legacy["truncated"]
+    assert "last_confirmed_at" not in legacy["facts"][0]
+    for params in ({"view": "system"}, {"view": "system", "limit": 1000}):
+        bounded = get(client, **params).json()
+        assert len(bounded["facts"]) == 25 and bounded["truncated"]
+        assert all(record["last_confirmed_at"] is None for record in bounded["facts"])
+    assert len(get(client, view="system", limit=2).json()["facts"]) == 2
+    assert get(client, view="unknown-private-secret").status_code == 422
+
+
+def test_system_view_exact_identity_environment_competing_values_and_project(api):
+    client, _ = api
+    first = post(client).json()
+    second = post(client, object="host-b:80").json()
+    post(client, environment="Prod")
+    post(client, environment="prod ")
+    post(client, subject="service-A")
+    client.post("/api/facts?project=two", json=BODY, headers=AUTH)
+    response = get(client, view="system", subject="service-a", environment="prod").json()
+    assert {record["id"] for record in response["facts"]} == {first["id"], second["id"]}
+    assert {record["object"] for record in response["facts"]} == {"host-a:80", "host-b:80"}
+    assert all(record["verification"] == "unverified" for record in response["facts"])
+    assert not response["truncated"]
+    assert get(client, subject="SERVICE-A", view="system").json()["facts"] == []
+    assert get(client, environment=" prod", view="system").json()["facts"] == []
+
+
+def test_system_confirmation_date_is_review_event_for_matching_revision_only(api):
+    client, contexts = api
+    created = post(client, observed_at="2020-01-01T00:00:00Z").json()
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    lifecycle = KnowledgeLifecycle(contexts["one"].merged_config.docs_path, clock=lambda: now)
+    assert get(client, view="system").json()["facts"][0]["last_confirmed_at"] is None
+    state = lifecycle.inspect_document(created["path"])
+    lifecycle.review(created["path"], state["revision"], "verify", AuthenticatedHuman("admin"),
+                     "Checked locally", expected_review_heads=state["review_heads"])
+    record = get(client, view="system").json()["facts"][0]
+    assert record["last_confirmed_at"] == now.isoformat()
+    assert record["verification"] == "verified"
+    state = lifecycle.inspect_document(created["path"])
+    lifecycle.review(created["path"], state["revision"], "needs_review", AuthenticatedHuman("admin"),
+                     "New question", expected_review_heads=state["review_heads"])
+    record = get(client, view="system").json()["facts"][0]
+    assert record["verification"] == "needs_review"
+    assert record["last_confirmed_at"] == now.isoformat()
+    path = Path(contexts["one"].merged_config.docs_path) / created["path"]
+    path.write_text(path.read_text() + "\nChanged evidence.\n")
+    record = get(client, view="system").json()["facts"][0]
+    assert record["verification"] == lifecycle.inspect_document(created["path"])["verification"]
+    assert record["verification"] != "verified" and record["last_confirmed_at"] is None
+
+
+def test_system_view_preserves_current_and_historical_lifecycle(api):
+    client, contexts = api
+    created = post(client).json()
+    lifecycle = KnowledgeLifecycle(contexts["one"].merged_config.docs_path)
+    state = lifecycle.inspect_document(created["path"])
+    lifecycle.review(created["path"], state["revision"], "outdated", AuthenticatedHuman("admin"),
+                     "Retired", expected_review_heads=state["review_heads"])
+    assert get(client, view="system").json()["facts"] == []
+    old = get(client, view="system", historical=True).json()["facts"][0]
+    assert old["lifecycle"] == "deprecated" and old["last_confirmed_at"] is None
 
 
 def test_corrupt_storage_returns_safe_error(api):
