@@ -20,7 +20,7 @@ PRELUDE = 'fail() { echo "$1" >&2; exit 1; }; set -e; exec 3>&2\n' + HELPERS
 
 
 def shell(body, env=None):
-    variables = {k: v for k, v in os.environ.items() if not k.startswith("FLAIWHEEL_GIT_")}
+    variables = {k: v for k, v in os.environ.items() if not k.startswith("FLAIWHEEL_GIT_") and k not in ("GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN")}
     variables.update(env or {})
     return subprocess.run(
         ["bash", "-c", PRELUDE + "\n" + body],
@@ -70,7 +70,14 @@ def test_auth_is_provider_and_host_scoped(provider, host):
     result = shell(
         '''
         gh() { printf 'gh:%s\\n' "$*" >&3; echo github-secret; }
-        glab() { printf 'glab:%s\\n' "$*" >&3; echo gitlab-secret; }
+        glab() {
+            printf 'glab:%s\\n' "$*" >&3
+            case "$*" in
+                "auth status --hostname "*) return 0 ;;
+                "config get token --host "*) echo gitlab-secret ;;
+                *) return 1 ;;
+            esac
+        }
         _ensure_github_auth() { gh auth status --hostname "$GIT_HOST" >/dev/null; }
         _parse_project_remote "https://''' + host + '''/team/app.git"
         _ensure_provider_auth
@@ -79,7 +86,7 @@ def test_auth_is_provider_and_host_scoped(provider, host):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == f"{provider}-secret"
-    assert f"auth token --hostname {host}" in result.stderr
+    assert (f"auth token --hostname {host}" if provider == "github" else f"config get token --host {host}") in result.stderr
     assert ("gh:" if provider == "gitlab" else "glab:") not in result.stderr
 
 
@@ -88,8 +95,9 @@ def test_gitlab_nested_namespace_lookup_and_private_creation():
         glab() {
             printf '%s\\n' "$*" >&3
             case "$*" in
-                *".username"*) echo alice ;;
-                *"groups/"*) echo 42 ;;
+                *"--jq"*) return 1 ;;
+                *" user") echo '{"username":"alice"}' ;;
+                *"groups/"*) echo '{"id":42}' ;;
             esac
         }
         _parse_project_remote https://gitlab.example/team/sub/app.git
@@ -109,7 +117,8 @@ def test_gitlab_personal_namespace_does_not_require_group_lookup():
     result = shell('''
         glab() {
             printf '%s\\n' "$*" >&3
-            case "$*" in *".username"*) echo alice ;; esac
+            case "$*" in *"--jq"*) return 1 ;;
+                *" user") echo '{"username":"alice"}' ;; esac
         }
         _parse_project_remote https://gitlab.com/alice/app.git
         PROJECT=app KNOWLEDGE_REPO=app-knowledge
@@ -286,3 +295,23 @@ def test_initialization_creates_main_despite_user_and_remote_defaults(remote_bra
         assert '_initialize_knowledge_repo || fail ' in SOURCE
     finally:
         shutil.rmtree(work)
+
+
+@pytest.mark.parametrize("tokens,expected", [
+    ({"GITLAB_TOKEN": "primary", "GITLAB_ACCESS_TOKEN": "access", "OAUTH_TOKEN": "oauth"}, "primary"),
+    ({"GITLAB_ACCESS_TOKEN": "access", "OAUTH_TOKEN": "oauth"}, "access"),
+    ({"OAUTH_TOKEN": "oauth"}, "oauth"),
+])
+def test_gitlab_environment_tokens_match_glab_precedence(tokens, expected):
+    result = shell('''
+        glab() {
+            case "$*" in "auth status --hostname gitlab.example") return 0 ;; esac
+            echo unexpected-command >&3; return 1
+        }
+        _parse_project_remote https://gitlab.example/team/app.git
+        _ensure_provider_auth
+        printf '%s' "$GIT_TOKEN"
+        ''', {"FLAIWHEEL_GIT_PROVIDER": "gitlab", "GH_TOKEN": "github-secret", **tokens})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected
+    assert "unexpected-command" not in result.stderr

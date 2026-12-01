@@ -168,7 +168,12 @@ _ensure_provider_auth() {
     else
         command -v glab &>/dev/null || fail "Install GitLab CLI (glab), then run: glab auth login --hostname ${GIT_HOST} (without sudo)."
         glab auth status --hostname "$GIT_HOST" &>/dev/null || fail "Run: glab auth login --hostname ${GIT_HOST} (without sudo)."
-        GIT_TOKEN=$(glab auth token --hostname "$GIT_HOST" 2>/dev/null || true)
+        # glab has no `auth token` command. Match its documented environment
+        # token precedence, otherwise read the selected host's stored token.
+        GIT_TOKEN="${GITLAB_TOKEN:-${GITLAB_ACCESS_TOKEN:-${OAUTH_TOKEN:-}}}"
+        if [ -z "$GIT_TOKEN" ]; then
+            GIT_TOKEN=$(glab config get token --host "$GIT_HOST" 2>/dev/null || true)
+        fi
     fi
     [ -n "$GIT_TOKEN" ] || fail "Could not retrieve ${GIT_PROVIDER} token for ${GIT_HOST}."
 }
@@ -209,13 +214,15 @@ _create_knowledge_repo() {
     if [ "$GIT_PROVIDER" = github ]; then
         gh repo create "${GIT_HOST}/${OWNER}/${KNOWLEDGE_REPO}" --private --description "Knowledge base for ${PROJECT} (managed by Flaiwheel)"
     else
-        local encoded namespace_id username
-        username=$(glab api --hostname "$GIT_HOST" user --jq '.username') || return 1
+        local encoded namespace_id username user_json group_json
+        user_json=$(glab api --hostname "$GIT_HOST" user) || return 1
+        username=$(printf '%s' "$user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["username"])') || return 1
         if [ "$OWNER" = "$username" ]; then
-            namespace_id=$(glab api --hostname "$GIT_HOST" user --jq '.namespace_id // empty')
+            namespace_id=""
         else
             encoded=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=""))' "$OWNER")
-            namespace_id=$(glab api --hostname "$GIT_HOST" "groups/${encoded}" --jq '.id') || return 1
+            group_json=$(glab api --hostname "$GIT_HOST" "groups/${encoded}") || return 1
+            namespace_id=$(printf '%s' "$group_json" | python3 -c 'import json,sys; value=json.load(sys.stdin)["id"]; assert isinstance(value, int) and value > 0; print(value)') || return 1
             [ -n "$namespace_id" ] || return 1
         fi
         local args=()

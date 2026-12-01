@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - GitLab.com and self-managed GitLab knowledge repositories alongside existing GitHub projects, including nested groups, provider selection, and optional HTTPS usernames in project settings and MCP setup.
 - GitLab installer onboarding using authenticated `glab`, with private knowledge-repository creation in the source namespace. GitHub onboarding and the public software download source remain unchanged.
 - Opt-in disposable local GitLab integration regression tests for private repository clone, push, pull and credential failures, alongside provider/installer/API unit tests.
+- Production two-container end-to-end coverage with verified GitLab HTTPS, real embeddings/MCP/Web operations, restart persistence and PTY-driven onboarding using actual `glab` commands.
 
 ### Changed
 

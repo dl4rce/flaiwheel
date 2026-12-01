@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -23,7 +24,10 @@ def docker(*args, stdin=None, timeout=120):
 
 
 class GitLabSandbox:
-    def __init__(self):
+    def __init__(self, tls_dir=None, network=None):
+        self.tls_dir = tls_dir
+        self.network = network
+        self.ssl_context = ssl.create_default_context(cafile=str(tls_dir / "ca.crt")) if tls_dir else None
         self.name = "flaiwheel-gitlab-it-" + uuid.uuid4().hex[:12]
         self.volumes = [self.name + suffix for suffix in ("-config", "-logs", "-data")]
         self.created_volumes = []
@@ -56,6 +60,15 @@ class GitLabSandbox:
             "gitlab_rails['gitlab_default_projects_features_builds'] = false; "
             "gitlab_rails['initial_root_password'] = ENV['SANDBOX_ROOT_PASSWORD'];"
         )
+        extra = []
+        if self.tls_dir:
+            config = config.replace(f"external_url '{self.base_url}'", "external_url 'https://gitlab.test'")
+            config = config.replace("nginx['listen_port'] = 80", "nginx['listen_port'] = 443")
+            config = config.replace("nginx['listen_https'] = false", "nginx['listen_https'] = true")
+            config += " nginx['ssl_certificate'] = '/tls/server.crt'; nginx['ssl_certificate_key'] = '/tls/server.key';"
+            self.base_url = f"https://127.0.0.1:{port}"
+            extra = ["--network", self.network, "--network-alias", "gitlab.test",
+                     "--volume", f"{self.tls_dir.resolve()}:/tls:ro"]
         env = os.environ.copy()
         env["GITLAB_OMNIBUS_CONFIG"] = config
         env["SANDBOX_ROOT_PASSWORD"] = secrets.token_urlsafe(32)
@@ -63,7 +76,7 @@ class GitLabSandbox:
             "docker", "run", "--detach", "--name", self.name,
             "--label", f"flaiwheel.integration={self.name}",
             "--platform", "linux/amd64", "--shm-size", "256m", "--memory", "6g",
-            "--publish", f"127.0.0.1:{port}:80",
+            "--publish", f"127.0.0.1:{port}:{443 if self.tls_dir else 80}", *extra,
             "--env", "GITLAB_OMNIBUS_CONFIG", "--env", "SANDBOX_ROOT_PASSWORD",
             *[arg for volume, target in zip(self.volumes, ("/etc/gitlab", "/var/log/gitlab", "/var/opt/gitlab"))
               for arg in ("--volume", f"{volume}:{target}")], IMAGE,
@@ -73,7 +86,7 @@ class GitLabSandbox:
         self.started = True
         print(f"\nDisposable GitLab {self.name} at {self.base_url}; waiting for readiness", flush=True)
         deadline = time.monotonic() + 1200
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = self.opener()
         while time.monotonic() < deadline:
             try:
                 # GitLab masks health endpoints from Docker bridge client IPs.
@@ -97,6 +110,10 @@ class GitLabSandbox:
         print("GitLab ready; disposable API bootstrap token created", flush=True)
         return self
 
+    def opener(self):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                          urllib.request.HTTPSHandler(context=self.ssl_context))
+
     def api(self, method, path, body=None, token=None):
         request = urllib.request.Request(
             self.base_url + "/api/v4" + path,
@@ -105,7 +122,7 @@ class GitLabSandbox:
             method=method,
         )
         # Do not honor proxy settings even for the local API.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = self.opener()
         try:
             with opener.open(request, timeout=60) as response:
                 payload = response.read()
