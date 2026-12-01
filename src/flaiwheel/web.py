@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import re
 import threading
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Literal, Optional
@@ -20,8 +21,10 @@ from typing import Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
+from .bugfix_sharing import LocalSearchError
+from .sharing_api import create_sharing_router
 from .auth import AuthManager
 from .connection import bearer_matches, connection_info, load_token
 from .bootstrap import KnowledgeBootstrap
@@ -79,6 +82,7 @@ class SearchRequest(BaseModel):
     top_k: int = 5
     type_filter: Optional[str] = None
     historical: bool = False
+    local_only: StrictBool = False
 
 
 class PasswordChange(BaseModel):
@@ -164,12 +168,15 @@ def create_web_app(
         if credentials is None or not auth.verify(credentials.username, credentials.password):
             raise HTTPException(
                 status_code=401,
-                detail="Admin credentials required for knowledge review",
+                detail="Administrator credentials required",
                 headers={"WWW-Authenticate": 'Basic realm="Flaiwheel"'},
             )
         return credentials.username
 
     app.include_router(create_knowledge_router(registry, require_admin_review, require_auth))
+    app.include_router(create_sharing_router(
+        registry, registry.bugfix_sharing, require_admin_review, require_auth
+    ))
 
     def _resolve(project: str | None) -> ProjectContext:
         ctx = registry.resolve(project)
@@ -286,6 +293,10 @@ def create_web_app(
             html = template_path.read_text(encoding="utf-8").replace(
                 "<!-- KNOWLEDGE_PANEL -->", panel_path.read_text(encoding="utf-8")
             )
+            html = html.replace(
+                "<!-- SHARING_PANEL -->",
+                (template_path.parent / "sharing-panel.html").read_text(encoding="utf-8"),
+            )
             return HTMLResponse(html)
         return HTMLResponse("<h1>Template not found</h1>", status_code=500)
 
@@ -293,6 +304,16 @@ def create_web_app(
     async def knowledge_panel_script(_user: str = Depends(require_auth)):
         script = Path(__file__).parent / "templates" / "knowledge-panel.js"
         return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
+
+    @app.get("/sharing-panel.js")
+    async def sharing_panel_script(_user: str = Depends(require_auth)):
+        script = Path(__file__).parent / "templates" / "sharing-panel.js"
+        return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
+
+    @app.get("/brand.css")
+    async def brand_stylesheet(_user: str = Depends(require_auth)):
+        stylesheet = Path(__file__).parent / "templates" / "brand.css"
+        return Response(stylesheet.read_text(encoding="utf-8"), media_type="text/css")
 
     @app.get("/api/connection")
     async def get_connection(_user: str = Depends(require_auth)):
@@ -359,9 +380,12 @@ def create_web_app(
 
     @app.delete("/api/projects/{name}")
     async def remove_project(name: str, _user: str = Depends(require_auth)):
-        if not registry.remove(name):
-            raise HTTPException(404, f"Project '{name}' not found")
-        registry.save()
+        try:
+            if not registry.remove(name):
+                raise HTTPException(404, f"Project '{name}' not found")
+            registry.save()
+        except OSError:
+            raise HTTPException(503, "Project removal could not be persisted; retry later") from None
         return {"status": "success", "message": f"Project '{name}' removed"}
 
     # ── Global Config ─────────────────────────────────
@@ -639,11 +663,33 @@ def create_web_app(
         _user: str = Depends(require_auth),
     ):
         ctx = _resolve(project)
+        if req.type_filter == "bugfix":
+            if req.historical and not req.local_only:
+                raise HTTPException(400, "Historical bugfix search requires explicit local_only=true")
+            if not req.historical:
+                try:
+                    result = registry.bugfix_sharing.search(
+                        ctx.name, req.query, top_k=req.top_k, local_only=req.local_only,
+                    )
+                except LocalSearchError:
+                    raise HTTPException(503, "Local bugfix search failed") from None
+                except ValueError:
+                    raise HTTPException(400, "Invalid bugfix search project or parameters") from None
+                except Exception:
+                    raise HTTPException(500, "Bugfix search failed") from None
+                return {"query": req.query, "count": len(result.results),
+                        "results": list(result.results),
+                        "errors": [asdict(error) for error in result.errors],
+                        "warnings": list(result.warnings)}
         search_options = {"historical": True} if req.historical else {}
         results = ctx.indexer.search(
             query=req.query, top_k=req.top_k, type_filter=req.type_filter,
             **search_options,
         )
+        if req.type_filter == "bugfix":
+            results = [dict(hit, source_project=ctx.name, sharing="local") for hit in results]
+            return {"query": req.query, "count": len(results), "results": results,
+                    "errors": [], "warnings": []}
         return {"query": req.query, "count": len(results), "results": results}
 
     @app.get("/api/models")

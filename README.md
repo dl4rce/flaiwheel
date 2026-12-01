@@ -85,7 +85,25 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
-## 🚀 What’s New in v3.19.0 — Knowledge you can review
+## 🚀 What’s New in v3.20.0 — Learn across projects, write locally
+
+- **Read-only shared bugfix knowledge:** an administrator-controlled matrix connects destination projects to explicitly opted-in source projects. Disabled by default; local results are always included.
+- **Directional, not transitive:** A reading B and B reading C does not grant A access to C. Normal document/type searches remain local; writes and active-project binding never change.
+- **Provenance and current-source safeguards:** results identify source project and local/shared origin, preserve lifecycle warnings and exclude confirmed-outdated guidance. Rank fusion gives one global result cap without treating project-local relevance percentages as comparable confidence.
+- **Revision-guarded administration:** stale matrix saves return `409` rather than restoring revoked grants. Project removal prunes persisted grants before identity removal; recreated names do not inherit them.
+- **Modern local UI:** brand-aligned magenta/purple/orange styling, responsive cards/tables, keyboard focus, reduced-motion support and navigation. Admin styling/scripts load locally without external fonts or a new framework.
+
+### Shared bugfix setup
+
+Open **Shared bugfix knowledge** in the existing Web UI. Enable sharing, opt source projects in, tick directional row→column grants, then save using administrator Basic credentials. The diagonal is always local. Reload and review after a stale-save conflict; do not silently retry an old matrix.
+
+`search_bugfixes(query, project="backend")` follows the saved matrix; `scope="local"` narrows it. Historical bugfix search requires both `historical=true` and `scope="local"`; configured shared history is not supported. The Web search equivalent is `type_filter="bugfix"`, with `local_only=true` to narrow or request history. Other search tools do not expand scope.
+
+The API exposes authenticated `GET /api/bugfix-sharing`, revision-guarded administrator `PUT /api/bugfix-sharing`, and `POST /api/bugfix-search?project=…`. Save the returned opaque revision as `expected_revision` when updating. Policy is stored beside the vectorstore as `bugfix-sharing.json`; preserve it with `/data`. An unreadable policy disables sharing with a warning while local search remains available. A failed local search does not silently substitute shared-only results; source failures are labelled partial.
+
+**Boundary:** this is intentional knowledge reuse inside one trusted organization, not tenant authorization. Anyone already authorized to operate the service can use its existing project tools. Source opt-in governs federation, not independent customer isolation. Shared results never grant write permission or copy documents between repositories.
+
+## What’s New in v3.19.0 — Knowledge you can review
 
 - **Knowledge Health** lists active, superseded and deprecated documents with independent verification and review dates. Inspect the exact text and revision before deciding.
 - **Human-admin review** requires administrator Basic credentials even locally. Agents can propose reviews with evidence, but no MCP tool confirms or invalidates knowledge.

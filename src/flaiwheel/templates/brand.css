@@ -1,0 +1,248 @@
+/*
+ * Flaiwheel admin skin. Load AFTER the template's existing <style> block.
+ * Local-only: system fonts and CSS gradients, no fetched assets.
+ * The public site's ink, magenta and orange are retained; purple bridges the
+ * accents. Neon green/cyan stay reserved for status and keyboard focus.
+ */
+:root {
+    color-scheme: dark;
+    --bg: #0a0a0f;
+    --bg-card: #14141f;
+    --bg-input: #1d1d2c;
+    --border: #3d3d54;
+    --text: #f0eef6;
+    --text-dim: #b2aec5;
+    --accent: #e783f5;
+    --accent-hover: #f4b2ff;
+    --success: #70e4a4;
+    --warning: #ffc078;
+    --danger: #ff9aaf;
+    --radius: 18px;
+    --brand-magenta: #ff00ff;
+    --brand-purple: #9655ee;
+    --brand-orange: #ff6600;
+    --brand-gradient: linear-gradient(115deg, var(--brand-magenta), var(--brand-purple) 52%, var(--brand-orange));
+    --action-gradient: linear-gradient(115deg, #a721a7, #7040b8 55%, #a84300);
+    --focus: #8bf8ef;
+    --surface-hover: #28253b;
+    --shadow: 0 12px 36px rgb(0 0 0 / 18%);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html { scroll-padding-block: 24px; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(ellipse at 5% 0%, rgb(150 85 238 / 12%), transparent 42rem), var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box; }
+::selection { background: #663377; color: #fff; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:hover { color: var(--accent-hover); }
+button, input, select, textarea { font: inherit; }
+input, select, textarea { max-width: 100%; min-width: 0; accent-color: var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--text-dim); opacity: 1; }
+input[type="checkbox"], input[type="radio"] { flex-shrink: 0; }
+button, select, summary { touch-action: manipulation; }
+button { white-space: normal; }
+button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+}
+/* Specificity restores the outline removed by the legacy form focus rule. */
+.form-group :is(input, select, textarea):focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+}
+:where(input, select, textarea)[aria-invalid="true"] { border-color: var(--danger); }
+[hidden] { display: none !important; }
+
+.container { max-width: 1320px; padding: 28px clamp(16px, 3vw, 40px) 64px; }
+header {
+    position: relative;
+    gap: 18px;
+    padding: 12px 0 28px;
+    margin-bottom: 28px;
+    border-color: var(--border);
+}
+header::after {
+    content: "";
+    position: absolute;
+    inset: auto auto -1px 0;
+    width: 140px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--brand-gradient);
+}
+header .logo {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 52px;
+    height: 52px;
+    border: 1px solid #6c3e80;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #35203e, #201c35);
+    font-size: 28px;
+}
+header h1 { font-size: clamp(24px, 3vw, 30px); letter-spacing: -.04em; font-weight: 750; }
+header .subtitle { max-width: 65ch; color: var(--text-dim); }
+.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.grid > *, .form-row > *, .card, .model-info { min-width: 0; }
+.card {
+    padding: clamp(20px, 2.4vw, 30px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: linear-gradient(145deg, rgb(150 85 238 / 3%), transparent 55%), var(--bg-card);
+    box-shadow: var(--shadow);
+    overflow-wrap: anywhere;
+}
+.card h2 { font-size: 17px; font-weight: 650; letter-spacing: -.015em; gap: 10px; }
+.card h2 .icon { font-size: 19px; }
+.card h3 { font-size: 15px; line-height: 1.5; }
+.form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.form-group { margin-bottom: 20px; }
+.form-group label { color: var(--text); font-weight: 550; font-size: 14px; }
+.form-group :is(input, select, textarea) {
+    min-height: 44px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    border-color: #676078;
+    background: var(--bg-input);
+    color: var(--text);
+    font-size: 14px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.form-group :is(input[type="checkbox"], input[type="radio"]) { min-height: 0; width: auto; }
+.form-group textarea { min-height: 120px; resize: vertical; }
+.form-group :is(input, select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.form-group .hint { margin-top: 7px; color: var(--text-dim); line-height: 1.6; font-size: 13px; }
+#project-selector, #search-query, #search-type { min-height: 44px; }
+#project-selector { max-width: 100%; }
+.btn-row, .tab-row { flex-wrap: wrap; gap: 10px; }
+.btn {
+    min-height: 44px;
+    padding: 10px 18px;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.4;
+    font-weight: 650;
+    text-decoration: none;
+    transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.btn-primary, .btn-primary:hover {
+    background: var(--action-gradient);
+    color: #fff;
+    border-color: #d78be6;
+}
+.btn-primary:hover:not(:disabled) { box-shadow: 0 0 0 2px rgb(231 131 245 / 22%); }
+.btn-success, .btn-success:hover { background: #165c3a; color: #fff; border-color: var(--success); }
+.btn-ghost { background: var(--bg-input); border-color: #676078; color: var(--text); }
+.btn-ghost:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--accent); }
+.btn-danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+.btn-danger:hover:not(:disabled) { background: #63273b; color: #fff; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .6; cursor: not-allowed; box-shadow: none; }
+.tab-btn { min-height: 44px; padding: 9px 16px; border: 1px solid var(--border); font: inherit; font-size: 13px; }
+.tab-btn:hover { background: var(--surface-hover); color: var(--text); }
+.tab-btn.active, .tab-btn[aria-selected="true"] { background: #633074; color: #fff; border-color: var(--accent); }
+
+.stat-grid { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
+.stat-item { padding: 18px 14px; border: 1px solid var(--border); border-radius: 12px; background: #1a1927; }
+.stat-item .value { font-size: 26px; letter-spacing: -.035em; font-variant-numeric: tabular-nums; line-height: 1.35; overflow-wrap: anywhere; }
+.stat-item .label { font-size: 13px; margin-top: 8px; }
+#health-grid .value { font-size: 19px; letter-spacing: -.02em; }
+#stats-grid :is(#stat-model, #stat-reranker, #stat-strategy, #stat-provider) { font-size: 18px; letter-spacing: -.01em; }
+.badge { padding: 4px 10px; border-radius: 8px; font-size: 12px; }
+.badge.api { border-color: #8dbfff; color: #8dbfff; }
+.model-option { position: relative; border-width: 1px; border-radius: 12px; padding: 15px; gap: 12px; }
+.model-option.selected { background: #302039; border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
+/* Keep the existing radio controls in the keyboard/accessibility tree. */
+.model-option input[type="radio"] { display: block; width: 18px; height: 18px; margin: 0; }
+.model-option:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+.model-option .model-badges { flex-wrap: wrap; }
+.model-option .model-meta { font-size: 13px; }
+.search-result, .connection-info, .migration-bar { border-radius: 12px; border: 1px solid var(--border); background: var(--bg-input); }
+.search-result .meta { flex-wrap: wrap; gap: 8px; }
+.search-result .relevance { background: #633074; color: #fff; }
+.search-result .text, .connection-info code, pre, code { font-family: var(--mono); }
+.search-result .text, .connection-info code { line-height: 1.7; padding: 14px; }
+.connection-info code { max-width: 100%; tab-size: 2; }
+.connection-info p, .connection-info ol { margin-top: 12px; }
+.connection-info li + li { margin-top: 8px; }
+.progress-track { border: 1px solid var(--border); }
+.migration-bar .progress-fill { background: var(--brand-gradient); }
+
+/* Shared by telemetry, governance and cross-project sharing panels. */
+.table-scroll, .matrix-scroll { min-width: 0; max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+#bugfix-sharing-panel fieldset { min-inline-size: 0; }
+.card .matrix-scroll table, #bugfix-sharing-matrix {
+    min-width: 640px;
+    width: max-content;
+    max-width: none;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+.matrix-scroll :is(th, td), #bugfix-sharing-matrix :is(th, td) { white-space: nowrap; }
+.matrix-scroll caption, #bugfix-sharing-matrix caption { text-align: left; padding: 12px 14px; }
+.table-scroll:focus-visible, .matrix-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.card table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
+.card :is(th, td) { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.card th { background: #242032; color: var(--text); font-weight: 650; }
+.card tbody tr:nth-child(even) { background: rgb(178 174 197 / 3%); }
+.card tbody tr:hover { background: var(--surface-hover); }
+.card tr:last-child td { border-bottom: 0; }
+.sharing-matrix :is(th, td), .matrix-table :is(th, td) { text-align: center; vertical-align: middle; }
+.sharing-matrix :is(th, td):first-child, .matrix-table :is(th, td):first-child { text-align: left; }
+.sharing-matrix input, .matrix-table input { width: 20px; height: 20px; margin: 8px; }
+/* The renderer sets a fixed 320px track minimum inline; cap it to the panel. */
+#telemetry-grid { min-width: 0; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)) !important; }
+#telemetry-grid :where(div, span, button) { min-width: 0; overflow-wrap: anywhere; }
+#telemetry-grid > div > div:first-child { flex-wrap: wrap; gap: 8px; }
+#telemetry-grid > div > div:first-child > div { flex: 1 1 120px; }
+#telemetry-grid > div > div:first-child > button { flex-shrink: 0; }
+#telemetry-grid > div > div:nth-child(2) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+#telemetry-empty, .empty-state { padding: 20px; border: 1px dashed var(--border); border-radius: 12px; }
+.toast-container { max-width: calc(100vw - 32px); right: 16px; top: 16px; }
+.toast { max-width: 400px; border: 1px solid currentColor; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.toast.success { background: #164b32; color: #d7ffe7; }
+.toast.error { background: #602338; color: #ffe4eb; }
+.toast.info { background: #422553; color: #fbe4ff; }
+#add-project-modal { padding: 16px; overflow-y: auto; overscroll-behavior: contain; }
+#add-project-modal > .card { max-height: calc(100dvh - 32px); overflow-y: auto; }
+
+@media (max-width: 768px) {
+    .grid, .form-row { grid-template-columns: minmax(0, 1fr); }
+    .container { padding-top: 18px; }
+    header { align-items: flex-start; }
+    header .subtitle { font-size: 13px; }
+    .model-option { flex-wrap: wrap; }
+    .model-option .model-info { flex-basis: 65%; }
+    .model-option .model-badges { margin-left: 30px; }
+    /* Existing search and quality toolbars have inline display:flex. */
+    .card > div:has(> #search-query), .card > div:has(> #quality-score) { flex-wrap: wrap; }
+    #search-query { flex-basis: 100% !important; }
+    #search-type { flex: 1; }
+    #project-selector { min-width: 0 !important; width: 100%; }
+    .card > div:has(> #project-selector) { width: 100%; min-width: 0; }
+    .btn-row > .btn { flex: 1 1 140px; }
+    .toast { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+@media (forced-colors: active) {
+    .btn, .card, .stat-item, .model-option, .tab-btn { border: 1px solid CanvasText; }
+    .btn-primary, .btn-success, .tab-btn.active { background: ButtonFace; color: ButtonText; }
+    :focus-visible, .form-group :is(input, select, textarea):focus-visible, .model-option:focus-within { outline-color: Highlight; }
+    .model-option.selected { border: 2px solid Highlight; }
+}
