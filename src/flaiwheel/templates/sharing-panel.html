@@ -1,36 +1,48 @@
-<!-- Future integration: include this fragment once, load sharing-panel.js once, and
-     call loadBugfixSharingPanel() after initial project selection and each change.
-     Uses brand.css; the server must authorize GET/PUT independently of this UI. -->
+<!-- Mounted once; loadBugfixSharingPanel() binds the selected project's checklist.
+     Server authorization and revision checks apply independently of these controls. -->
 <section class="card" id="bugfix-sharing-panel" aria-labelledby="bugfix-sharing-title" aria-busy="false">
-    <h2 id="bugfix-sharing-title">Bugfix sharing</h2>
-    <p>Local bugfix search is always available. Cross-project sharing is off by default and requires both a source opt-in and an explicit destination grant.</p>
-    <p id="bugfix-sharing-status" role="status" aria-live="polite" aria-atomic="true">Not loaded. Sharing controls are disabled.</p>
+    <h2 id="bugfix-sharing-title">Learn from other projects</h2>
+    <p>Local bugfixes are always included. Select sources for the current project, then save. No selection means local only; saving a selection enables learning automatically.</p>
+    <p id="bugfix-sharing-status" role="status" aria-live="polite" aria-atomic="true">Not loaded. Learning controls are disabled.</p>
     <ul id="bugfix-sharing-warnings" aria-label="Server policy warnings"></ul>
     <form id="bugfix-sharing-form">
         <fieldset id="bugfix-sharing-controls" disabled>
-            <legend>Instance sharing policy</legend>
-            <label for="bugfix-sharing-enabled"><input type="checkbox" id="bugfix-sharing-enabled" aria-describedby="bugfix-sharing-enable-help"> Enable cross-project bugfix sharing</label>
-            <p id="bugfix-sharing-enable-help">Turning sharing off pauses all cross-project access but retains the explicit configuration. New sources and destinations are never granted access automatically. Saves require the loaded server revision; if another administrator changes the policy, reload and review it before editing again.</p>
-            <fieldset>
-                <legend>Sources explicitly opting in</legend>
-                <p id="bugfix-sharing-source-help">Opting in does not grant any destination access. Removing an opt-in removes every grant for that source; opting in again does not restore them.</p>
-                <div id="bugfix-sharing-sources" aria-describedby="bugfix-sharing-source-help"></div>
-            </fieldset>
-            <h3 id="bugfix-sharing-matrix-title">Destination access matrix</h3>
-            <p id="bugfix-sharing-matrix-help">Rows receive bugfixes from checked source columns. Only opted-in sources appear as columns. Local search is always included, independent of opt-in or sharing state. Configure grants while sharing is off; they take effect only when enabled and saved.</p>
-            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="bugfix-sharing-matrix-title" aria-describedby="bugfix-sharing-matrix-help">
-                <table id="bugfix-sharing-matrix">
-                    <caption>Explicit source-to-destination grants</caption>
-                    <thead></thead>
-                    <tbody></tbody>
-                </table>
+            <legend id="bugfix-sharing-project">Selected project</legend>
+            <p id="bugfix-sharing-source-help">Only sources that independently allow sharing are available. Select all includes currently available sources only; exclude any individually. New projects are never added automatically.</p>
+            <div class="btn-row">
+                <button type="button" class="btn btn-ghost" id="bugfix-sharing-select-all">Select all available sources</button>
+                <button type="button" class="btn btn-ghost" id="bugfix-sharing-clear">Local only (clear selection)</button>
             </div>
+            <div id="bugfix-sharing-sources" aria-describedby="bugfix-sharing-source-help"></div>
             <h3>Current project search scope</h3>
             <p id="bugfix-sharing-preview" aria-live="polite" aria-atomic="true">Load the server policy to preview scope.</p>
+            <fieldset>
+                <legend>Source permission — administrator control</legend>
+                <label for="bugfix-sharing-allow-source"><input type="checkbox" id="bugfix-sharing-allow-source" aria-describedby="bugfix-sharing-permission-help"> Allow other projects to learn from this project</label>
+                <p id="bugfix-sharing-permission-help">This is separate from what this project reads. Allowing sharing adds no readers. Revoking permission removes all grants to this source; allowing it again never restores them. Only an authenticated Basic administrator can save changes.</p>
+            </fieldset>
         </fieldset>
         <div class="btn-row">
-            <button type="submit" class="btn btn-primary" id="bugfix-sharing-save" disabled>Save sharing policy</button>
-            <button type="button" class="btn btn-ghost" id="bugfix-sharing-reload">Reload saved policy (discard edits)</button>
+            <button type="submit" class="btn btn-primary" id="bugfix-sharing-save" disabled>Save project learning</button>
+            <button type="button" class="btn btn-ghost" id="bugfix-sharing-reload">Reload saved settings (discard edits)</button>
         </div>
     </form>
+    <h3>Saved learning overview</h3>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Project learning overview">
+        <table id="bugfix-sharing-overview">
+            <caption>Project → sources (saved settings)</caption>
+            <thead><tr><th scope="col">Project</th><th scope="col">Learns from</th><th scope="col">Source permission</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <details id="bugfix-sharing-advanced">
+        <summary>Advanced: full saved access matrix</summary>
+        <p>Read-only overview of direct permissions. Paused legacy selections do not grant access. Edit each project's checklist to change its learning.</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Full project learning matrix">
+            <table id="bugfix-sharing-matrix">
+                <caption>Destination ↓ / Source → (saved settings)</caption>
+                <thead></thead><tbody></tbody>
+            </table>
+        </div>
+    </details>
 </section>

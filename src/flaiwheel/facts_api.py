@@ -8,6 +8,10 @@ GET defaults to lifecycle-current records (including unverified assertions), not
 an inferred validity start. historical=true includes inactive records; as_of is
 an independent, half-open valid-time filter and excludes unknown starts. Returned
 verification is lifecycle-derived, never trusted from the assertion frontmatter.
+Optional view=system caps results at 25 assertions for the card UI, with exact
+subject/environment filters. It adds last_confirmed_at only from a valid human
+verify event for this revision, never from observed/recorded timestamps. Competing
+assertions remain separate; this view does not select truth or group by address.
 Conflicts require explicit repeated predicate parameters declaring single-valued
 cardinality for this query only; omission returns no candidates. Nothing is
 invalidated. Impact follows the core's bounded inbound dependency graph.
@@ -21,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
@@ -105,6 +109,8 @@ def create_facts_router(registry, require_auth):
                    historical: bool = False,
                    as_of: str | None = Query(None, max_length=100),
                    environment: str | None = Query(None, min_length=1, max_length=200),
+                   subject: str | None = Query(None, min_length=1, max_length=200),
+                   view: Literal["system"] | None = None,
                    limit: int = Query(100, ge=1, le=1000),
                    _user=Depends(require_auth)):
         ctx = context(project)
@@ -117,15 +123,32 @@ def create_facts_router(registry, require_auth):
                 instant = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
                 if instant.tzinfo is None or instant.utcoffset() is None:
                     raise ValueError("An aware instant is required")
+            cap = min(limit, 25) if view == "system" else limit
+            snapshot = lifecycle.review_snapshot()
             results = []
             for fact in store.list_facts(as_of=as_of, environment=environment):
+                if subject is not None and fact.subject != subject:
+                    continue
                 path = f"infrastructure-facts/{fact.id}.md"
-                state = lifecycle.inspect_document(path)
-                if historical or lifecycle.eligible(state):
-                    results.append({**asdict(fact), "path": path,
-                                    "verification": state["verification"],
-                                    "lifecycle": state["lifecycle"], "warnings": state["warnings"]})
-            return {"project": project, "facts": results[:limit], "truncated": len(results) > limit}
+                state = lifecycle.inspect_document(path, review_snapshot=snapshot)
+                if not historical and not lifecycle.eligible(state):
+                    continue
+                if len(results) == cap:
+                    return {"project": project, "facts": results, "truncated": True}
+                record = {**asdict(fact), "path": path,
+                          "verification": state["verification"],
+                          "lifecycle": state["lifecycle"], "warnings": state["warnings"]}
+                if view == "system":
+                    confirmations = [event for event in snapshot.by_path.get(path, [])
+                                     if event["kind"] == "review" and event["decision"] == "verify"
+                                     and event["revision"] == state["revision"]]
+                    record["last_confirmed_at"] = None
+                    if confirmations and not snapshot.warnings:
+                        latest = max(confirmations, key=lambda event: datetime.fromisoformat(
+                            event["at"].replace("Z", "+00:00")))
+                        record["last_confirmed_at"] = latest["at"]
+                results.append(record)
+            return {"project": project, "facts": results, "truncated": False}
 
         with ctx.index_lock:
             return _call(read)

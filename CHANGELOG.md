@@ -7,6 +7,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.22.0] — 2026-12-01 — Task-focused administration and impact evidence
+
+### Added
+
+- Attention-first Knowledge Health catalog with project-wide counts, compact cursor-paged results and on-demand evidence/full text/history. The UI shows at most 25 rows per page rather than expanding every document in a large knowledge repository.
+- Per-project **Learn from other projects** checklist, current-source select-all with individual exclusions, separate source permission and an advanced overview. New sources are never selected automatically.
+- **Current system information** cards grouped by exact stable subject/environment, guided property entry, evidence/verification labels and human-review-derived last-confirmed dates. Competing assertions remain separate.
+- Compact Connection guide transport/authentication summary and copyable MCP address, with client-specific setup, certificate trust and technical details available on demand.
+- Task-level impact registration/assessment routes and panel separating observed search activity, useful knowledge reused, reported CI findings, optional estimated effort ranges and reported duration differences. Assessment/range coverage and human-confirmed versus agent-reported basis remain explicit.
+- [Impact methodology](docs/impact-methodology.md) documenting task identity, corrections, window/coverage rules, optional illustrative ranges and official DX, DORA and METR measurement references.
+
+### Changed
+
+- Plain unverified knowledge is no longer automatically an urgent review item. **Needs attention** highlights pending reviews/proposals, overdue reviews, changed-since-verification content, conflicting decisions and audit warnings; **Search all** retains discovery of other documents.
+- Learning activates for a destination when its non-empty source checklist is explicitly saved; an empty selection remains local. Legacy globally paused settings require per-destination decisions without silently activating unrelated grants. Source revocation removes incoming grants and re-opt-in does not restore them.
+- System-information UI requests a bounded 25-assertion view and warns about incomplete cards/competing values. Raw fact API defaults, temporal controls and MCP tools remain compatible.
+- Impact corrections replace the prior assessment for a stable project/task identity without moving its first-recorded cohort date. Search hits no longer imply minutes saved; unsupported legacy time-saved/regressions-avoided estimates are null. CI findings and signed duration differences remain reports, not verified benefit or additional effort savings.
+
+### Boundaries
+
+- Administrator Basic authentication and exact document/review snapshot guards remain required for knowledge decisions. Card actions open the existing review workflow; AI proposals and recorded timestamps do not verify claims.
+- Sharing remains direct, non-transitive, source-opted-in and limited to configured bugfix searches inside a trusted organization. Writes, ordinary search scope and active-project binding do not change; this is not tenant isolation.
+- Generated client setup does not prove CA trust, secure credential delivery or a successful MCP handshake. Impact labels identify submission routes, not independent human identity or causal productivity gains. Illustrative ranges are opt-in, not calibrated benchmarks.
+
 ## [3.21.1] — 2026-12-01 — Upgrade provenance repair
 
 ### Fixed
@@ -182,7 +206,7 @@ The pre-existing alignment tests had been constructing the helper with `BOLD=''`
 
 **A LAN deployment can now be encrypted without the operator ever running a certificate tool.**
 
-No public CA will issue a certificate for `192.168.178.230`, so the previous options for encrypting a private-address deployment were `openssl` by hand or a TLS-terminating proxy. Either way the operator had to *obtain* a certificate before they could encrypt anything — an unreasonable prerequisite for a self-hosted tool whose whole premise is that it runs with one command.
+For a private-address deployment (illustrated by documentation-only `192.0.2.10`), the previous encryption options were `openssl` by hand or a TLS-terminating proxy. Either way the operator had to *obtain* a certificate before they could encrypt anything — an unreasonable prerequisite for a self-hosted tool whose whole premise is that it runs with one command.
 
 ### Added
 
@@ -230,7 +254,7 @@ This surfaced only because the check was executed against the live host; the sou
 The closing summary printed `http://127.0.0.1:8080` and `http://127.0.0.1:8081/sse` even on a LAN deployment bound to `0.0.0.0`. Loopback is not an address a LAN user can open, so a correctly-configured remote install looked local-only — and the Web UI login box was worse: it presented `127.0.0.1:8080` as **the** login URL.
 
 ### Fixed
-- **Endpoints are shown as the reachable address.** When a service is bound to `0.0.0.0`, the summary now prints the host's LAN IP (`http://192.168.178.230:8080`) and notes the loopback equivalent beneath it. A loopback-bound deployment still prints `127.0.0.1`, which is then the truth.
+- **Endpoints are shown as the reachable address.** When a service is bound to `0.0.0.0`, the summary now prints the host's LAN IP (fictional documentation example: `http://192.0.2.10:8080`) and notes the loopback equivalent beneath it. A loopback-bound deployment still prints `127.0.0.1`, which is then the truth.
 - **The Web UI login box shows the same reachable URL**, and now pads **every** line from the label/value lengths instead of hardcoded spaces. It was previously 2 characters short of its own border and only lined up for a `127.0.0.1:8080` address; the `Save this — it won't be shown again!` warning was written as a separate literal, so it missed the padding entirely and overflowed by one character.
 
 Internal health probes, project registration and doc indexing still use loopback — only what is *printed* changes.
@@ -306,9 +330,9 @@ The root cause was not the bind address. Flaiwheel constructs `FastMCP` itself a
 
 ## [3.13.0] — 2026-08-19 — Observability
 
-**Closes the 2026-08-19 incident entirely.** The last and largest gap: Flaiwheel could not tell whether its knowledge repository was still connected to its remote.
+**Monitors the local↔remote repository relationship.** Flaiwheel can now tell whether its knowledge repository is still connected to its remote.
 
-Everything shipped in 3.12.x reports on *pushes that were attempted*. The failure that hid 325 documents inside a Docker volume for 2.5 months attempted nothing at all — the clone had drifted from its remote, so there was never anything to commit, so no push could fail, so no metric could go red. "Nothing to push (already in sync)" and genuinely being in sync were rendered identically. This release makes the local↔remote relationship itself a first-class, monitored fact.
+Everything shipped in 3.12.x reports on *pushes that were attempted*. A clone can drift from its remote without producing a failed push, leaving synchronization failures invisible. "Nothing to push (already in sync)" and genuinely being in sync were rendered identically. This release makes the local↔remote relationship itself a first-class, monitored fact.
 
 ### Added
 - **Divergence detection — `GitWatcher.check_divergence()`.** Compares `HEAD` against `@{u}` with `git rev-list --left-right --count` and classifies the result as `synced`, `ahead`, `behind`, `diverged`, `no-upstream`, or `unknown`. The states are deliberately distinct rather than a boolean: `behind` is the *normal* state between two pulls and must not raise an alarm, whereas `ahead` (commits that exist only locally), `diverged` (histories split — pushes will be rejected) and `no-upstream` (writes landing in a repo that pushes nowhere) each mean knowledge is not being backed up, for different reasons and with different fixes.
@@ -319,11 +343,11 @@ Everything shipped in 3.12.x reports on *pushes that were attempted*. The failur
 
 ### Notes
 - 19 new tests (**335 total**), exercising real temp repositories: a force-pushed rewritten upstream (the real-world trigger — a secret purge or a squash silently desynchronises every clone), a repo with no upstream, `behind` treated as healthy, and `unknown` not clearing a prior verdict.
-- **The incident is now fully remediated.** Items A, B, C, D and E shipped across v3.12.0 → v3.13.0. Item F — "watcher path scoping" — was **retracted as a misdiagnosis**, verified against the running container: `/docs` is not a git repo, every project owns its `.git`, so `_find_git_dir()` cannot escape upward past its own project, and no commit in any repo contains another project's path. The evidence that produced item F was the log line `knowledge: update flaiwheel/telemetry.json`, read as one project's file appearing in all 11 repos. The real file is `.flaiwheel/telemetry.json` — **with a leading dot**. That missing dot is the exact signature of the porcelain off-by-one fixed in v3.12.2, which truncated the first character of the first worktree-modified filename. Every project owns an identically-named `.flaiwheel/telemetry.json` rewritten on each sync tick, so all 11 watchers emitted the same mangled string simultaneously — uniformity caused by shared *code*, misread as shared *state*. A log line is evidence of a symptom, not of a cause.
+- **Watcher path-scoping concerns were retracted as a misdiagnosis.** Each project owns its Git checkout. The porcelain off-by-one fixed in v3.12.2 could omit the leading dot from `.flaiwheel/telemetry.json` in logs, making project-local files look like shared state. Repeated malformed paths can reflect the same parsing bug, not cross-project contamination. A log line is evidence of a symptom, not of a cause.
 
 ## [3.12.3] — 2026-08-19
 
-Preventive hardening. No user-visible behaviour changes; all three items close gaps that the 2026-08-19 incident exposed but did not fix.
+Preventive hardening. No user-visible behaviour changes; these items improve dependency safety and synchronization observability.
 
 ### Changed
 - **Every dependency is now capped below the next major.** Eleven requirements were unbounded `>=X`. That is a promise no upstream makes, and it fails silently: the breaking release lands, existing environments keep working off a stale resolve, and the failure only appears on the next fresh install — CI, a Docker rebuild, or a new contributor's checkout. This is exactly how `mcp` 2.0.0 took out CI and the Docker build together in v3.12.0, three weeks after release, while every developer machine stayed green. Verified that a clean install resolves to byte-identical versions as before (`chromadb` 1.5.9, `fastapi` 0.141.1, `pypdf` 6.16.1, …), so the caps constrain the future without moving anything today. Raise a cap deliberately, with the suite green against the new major.
@@ -335,7 +359,7 @@ Preventive hardening. No user-visible behaviour changes; all three items close g
 
 ### Notes
 - 6 new tests (**316 total**). The escalation test was verified to fail against the previous code.
-- Still open from the same incident: divergence detection (no `HEAD..@{u}` comparison exists yet — the actual gap that hid 325 documents for 2.5 months) and watcher path scoping.
+- Still open at this release: divergence detection (no `HEAD..@{u}` comparison exists yet) and investigation of watcher path scoping.
 
 ## [3.12.2] — 2026-08-19
 
@@ -359,7 +383,7 @@ Preventive hardening. No user-visible behaviour changes; all three items close g
 ## [3.12.0] — 2026-08-19
 
 ### Fixed
-- **Auto-push reported success from configuration instead of outcome.** `_write_knowledge_doc()` rendered `Auto-pushed to remote: {cfg.git_auto_push and bool(cfg.git_repo_url)}` — an expression that evaluates whether auto-push is *enabled*, never whether the push *worked*. With both settings present it was permanently `True`. In one deployment this masked 2.5 months of rejected non-fast-forward pushes while 325 knowledge documents lived only inside the Docker volume. `push_pending()` now returns `{"status": "ok"|"noop"|"disabled"|"failed"|"blocked", "files": int, "error": str|None}` and the MCP layer renders that status. A failure reads **"Auto-push: FAILED — this doc is NOT on the remote"** with the git stderr attached.
+- **Auto-push reported success from configuration instead of outcome.** `_write_knowledge_doc()` rendered `Auto-pushed to remote: {cfg.git_auto_push and bool(cfg.git_repo_url)}` — an expression that evaluates whether auto-push is *enabled*, never whether the push *worked*. With both settings present it was permanently `True`, potentially masking rejected non-fast-forward pushes and knowledge documents that existed only locally. `push_pending()` now returns `{"status": "ok"|"noop"|"disabled"|"failed"|"blocked", "files": int, "error": str|None}` and the MCP layer renders that status. A failure reads **"Auto-push: FAILED — this doc is NOT on the remote"** with the git stderr attached.
 - **Push failures were swallowed.** `push_pending()` caught every exception in a bare `except` that only called `diag()`, so no error could reach the MCP tool result — the correct value sat in `health.last_push_error` the whole time, one lookup away from the reporting code. Exceptions are now recorded to `HealthTracker` *and* returned to the caller.
 - **A failing `git commit` aborted the push path via an unchecked `check=True`.** The commit result is now inspected and reported like any other failure.
 - **`web.py` bootstrap-execute discarded the push result in a `try/except: pass`.** Both `web.py` write paths now include a `push` object in their JSON response.
@@ -379,7 +403,7 @@ Preventive hardening. No user-visible behaviour changes; all three items close g
 ### Notes
 - Backwards-compatible for anyone reading the human-readable tool output. If you *parse* the `Auto-pushed to remote: True` line, it is now `Auto-push: ok (N file(s) pushed to remote)`.
 - Existing installs get `block` mode by default. If your knowledge repo contains content that trips gitleaks, either allowlist it in `.gitleaks.toml` or set `MCP_GITLEAKS_MODE=warn`.
-- Still open from the same incident and **not** addressed here: explicit divergence detection (`git rev-list --count @{u}..HEAD`), a consecutive-push-failure counter with escalation, and watcher path scoping across multiple project repos.
+- Still open at this release and **not** addressed here: explicit divergence detection (`git rev-list --count @{u}..HEAD`), a consecutive-push-failure counter with escalation, and investigation of watcher path scoping across multiple project repos.
 
 ## [3.11.0] — 2026-05-22
 

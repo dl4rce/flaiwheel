@@ -67,6 +67,15 @@ def _time(value):
     return parsed.astimezone(timezone.utc)
 
 
+@dataclass(frozen=True)
+class ReviewSnapshot:
+    """One event-store read, grouped once for a disposable project catalog."""
+
+    by_path: dict
+    ancestors: dict
+    warnings: tuple
+
+
 class KnowledgeLifecycle:
     """Stdlib-only catalog. Paths are root-relative Markdown, without symlinks.
 
@@ -226,10 +235,22 @@ class KnowledgeLifecycle:
         events, _, warnings = self._read_events()
         return {"events": [e for e in events if e["path"] == rel], "warnings": warnings}
 
-    def inspect_document(self, path):
-        rel, revision, metadata = self._document(path)
+    def review_snapshot(self):
+        """Load and validate events once; safe to reuse only within one build."""
         events, ancestors, warnings = self._read_events()
-        events = [e for e in events if e["path"] == rel]
+        by_path = {}
+        for event in events:
+            by_path.setdefault(event["path"], []).append(event)
+        return ReviewSnapshot(by_path, ancestors, tuple(warnings))
+
+    def inspect_document(self, path, *, review_snapshot=None):
+        rel, revision, metadata = self._document(path)
+        return self.reduce_document(rel, revision, metadata, review_snapshot or self.review_snapshot())
+
+    def reduce_document(self, rel, revision, metadata, snapshot):
+        """The shared lifecycle reducer; no filesystem reads or cached authority."""
+        events = snapshot.by_path.get(rel, [])
+        ancestors, warnings = snapshot.ancestors, list(snapshot.warnings)
         lifecycle = metadata.get("status", "active")
         if not isinstance(lifecycle, str) or lifecycle not in VALID_STATUS:
             lifecycle = "deprecated"
@@ -248,15 +269,16 @@ class KnowledgeLifecycle:
             lifecycle = "deprecated" if any(not e.get("replacement") for e in invalidations) else "superseded"
             replacement = invalidations[-1].get("replacement")
             reasons.extend(e["reason"] for e in invalidations)
+        changed_after_verification = any(
+            e["decision"] == "verify" and e["revision"] != revision for e in tips)
         if len(tips) == 1:
             latest = tips[0]
             reasons.append(latest["reason"])
             owner, due = latest.get("owner"), latest.get("review_due_at")
-            if latest["revision"] == revision:
-                if latest["decision"] == "verify" and not invalidations:
-                    lifecycle, verification = "active", "verified"
-                elif latest["decision"] == "needs_review":
-                    verification = "needs_review"
+            if latest["decision"] == "needs_review":
+                verification = "needs_review"
+            elif latest["revision"] == revision and latest["decision"] == "verify" and not invalidations:
+                lifecycle, verification = "active", "verified"
         proposals = [e for e in events if e["kind"] == "proposal" and not any(
             e["id"] in ancestors[r["id"]] for r in reviews)]
         if proposals or conflict or warnings:
@@ -271,6 +293,7 @@ class KnowledgeLifecycle:
                 "replacement": replacement, "owner": owner, "review_due_at": due,
                 "review_due": bool(due and _time(due) <= self.clock()),
                 "reasons": list(dict.fromkeys(reasons)), "proposals": proposals,
+                "changed_after_verification": changed_after_verification,
                 "conflict": conflict, "warnings": warnings}
 
     def eligible(self, document, *, current_only=True, verified_only=False):
@@ -280,6 +303,7 @@ class KnowledgeLifecycle:
 
     def list_documents(self, *, current_only=True, verified_only=False):
         result = []
+        snapshot = self.review_snapshot()
         for base, directories, files in os.walk(self.root, followlinks=False):
             directories[:] = sorted(d for d in directories if not d.startswith(".") and not (Path(base) / d).is_symlink())
             for name in sorted(files):
@@ -287,7 +311,7 @@ class KnowledgeLifecycle:
                 if path.suffix.lower() != ".md":
                     continue
                 try:
-                    document = self.inspect_document(path)
+                    document = self.inspect_document(path, review_snapshot=snapshot)
                 except (ValueError, OSError, UnicodeError):
                     continue
                 if self.eligible(document, current_only=current_only, verified_only=verified_only):

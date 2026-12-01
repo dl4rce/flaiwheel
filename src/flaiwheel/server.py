@@ -2205,6 +2205,7 @@ def create_mcp_server(
 
     mcp.get_telemetry_data = get_telemetry_data
     mcp.get_impact_metrics = get_impact_metrics
+    mcp.impact_store = _telemetry_store
     mcp.record_ci_guardrail_report = record_ci_guardrail_report
     mcp.reset_project_telemetry = reset_project_telemetry
     return mcp

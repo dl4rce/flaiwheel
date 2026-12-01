@@ -134,6 +134,27 @@ def test_proposal_after_snapshot_requires_observation_before_review(catalog):
     assert not catalog.inspect_document("guide.md")["proposals"]
 
 
+def test_review_snapshot_reducer_matches_live_and_does_not_share_mutable_warnings(catalog):
+    review(catalog)
+    (catalog.root / "bad.md").write_text("---\nstatus: invalid\n---\n# Invalid\n")
+    snapshot = catalog.review_snapshot()
+    bad = catalog.inspect_document("bad.md", review_snapshot=snapshot)
+    assert bad["warnings"]
+    normal = catalog.inspect_document("guide.md", review_snapshot=snapshot)
+    assert normal == catalog.inspect_document("guide.md")
+    assert normal["warnings"] == [] and snapshot.warnings == ()
+    normal["warnings"].append("caller mutation")
+    assert catalog.inspect_document("guide.md", review_snapshot=snapshot)["warnings"] == []
+
+
+def test_needs_review_request_survives_content_edits(catalog):
+    review(catalog, "needs_review")
+    (catalog.root / "guide.md").write_text("# Edited without a human decision\n")
+    state = catalog.inspect_document("guide.md")
+    assert state["verification"] == "needs_review"
+    assert not state["changed_after_verification"]
+
+
 def test_edit_expires_confirmation_and_rejects_stale_review(catalog):
     previous = review(catalog)
     (catalog.root / "guide.md").write_text("# Changed fact\n")

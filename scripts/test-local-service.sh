@@ -5,7 +5,7 @@ export GIT_PAGER=cat PAGER=cat
 
 usage() {
     cat <<'HELP'
-Usage: scripts/test-local-service.sh [--ref COMMIT] local|knowledge|sharing|facts|all
+Usage: scripts/test-local-service.sh [--ref COMMIT] local|knowledge|sharing|facts|usability|all
 
 Defaults to HEAD. Only committed files are used, including the test suites.
 Commit feature changes first, or select an existing commit with --ref.
@@ -29,7 +29,7 @@ while [ "$#" -gt 0 ]; do
             ref=$2
             shift 2
             ;;
-        local|knowledge|sharing|facts|all)
+        local|knowledge|sharing|facts|usability|all)
             [ -z "$suite" ] || fail 'choose exactly one suite'
             suite=$1
             shift
@@ -37,7 +37,7 @@ while [ "$#" -gt 0 ]; do
         *) fail "unknown selector/option: $1 (use --help)" ;;
     esac
 done
-[ -n "$suite" ] || fail 'choose local|knowledge|sharing|facts|all (use --help)'
+[ -n "$suite" ] || fail 'choose local|knowledge|sharing|facts|usability|all (use --help)'
 
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 commit=$(git -C "$root" rev-parse --verify --end-of-options "${ref}^{commit}") ||
@@ -57,6 +57,9 @@ case "$suite" in
 esac
 case "$suite" in
     facts|all) tests+=(tests/integration/test_facts_e2e.py) ;;
+esac
+case "$suite" in
+    usability|all) tests+=(tests/integration/test_usability_e2e.py) ;;
 esac
 for path in tests/integration/local_service.py "${tests[@]}"; do
     git -C "$root" cat-file -e "$commit:$path" 2>/dev/null ||
@@ -105,11 +108,12 @@ docker build --tag "$image" "$scratch/context"
 
 # Replace inherited opt-ins so unrelated suites cannot start accidentally.
 export FLAIWHEEL_E2E_IMAGE="$image" FLAIWHEEL_LOCAL_E2E=1
-export FLAIWHEEL_KNOWLEDGE_E2E=0 FLAIWHEEL_SHARING_E2E=0 FLAIWHEEL_FACTS_E2E=0
+export FLAIWHEEL_KNOWLEDGE_E2E=0 FLAIWHEEL_SHARING_E2E=0 FLAIWHEEL_FACTS_E2E=0 FLAIWHEEL_USABILITY_E2E=0
 export FLAIWHEEL_GITLAB_E2E=0 FLAIWHEEL_GITLAB_INTEGRATION=0
 case "$suite" in knowledge|all) export FLAIWHEEL_KNOWLEDGE_E2E=1 ;; esac
 case "$suite" in sharing|all) export FLAIWHEEL_SHARING_E2E=1 ;; esac
 case "$suite" in facts|all) export FLAIWHEEL_FACTS_E2E=1 ;; esac
+case "$suite" in usability|all) export FLAIWHEEL_USABILITY_E2E=1 ;; esac
 cd "$scratch/source"
 PYTHONPATH="$scratch/source/src" "$python" -m pytest -q -s \
     --basetemp="$scratch/pytest-tmp" -o cache_dir="$scratch/pytest-cache" \

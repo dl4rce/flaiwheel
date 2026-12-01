@@ -1,0 +1,71 @@
+<section id="impact-panel" class="card" aria-labelledby="impact-heading">
+    <h2 id="impact-heading">Knowledge impact</h2>
+    <p id="impact-status" role="status" aria-live="polite">Select a project to view impact.</p>
+    <div class="summary-grid">
+        <article class="card impact-metric">
+            <h3>Useful knowledge reused</h3>
+            <p class="stat-value" id="impact-reuse-value">Not assessed yet</p>
+            <p class="stat-label" id="impact-reuse-coverage">Distinct assessed tasks, not search hits.</p>
+        </article>
+        <article class="card impact-metric">
+            <h3>Findings fixed before merge</h3>
+            <p class="stat-value" id="impact-findings-value">No reports yet</p>
+            <p class="stat-label" id="impact-findings-evidence">Reported counts, not regressions avoided.</p>
+        </article>
+        <article class="card impact-metric">
+            <h3>Estimated effort avoided</h3>
+            <p class="stat-value" id="impact-effort-value">Not assessed yet</p>
+            <p class="stat-label" id="impact-effort-coverage">Optional reported ranges only; not measured savings.</p>
+        </article>
+    </div>
+    <details class="progressive-details">
+        <summary>How calculated</summary>
+        <p>Each task or issue reference counts once within its project. Useful / Not useful are assessments; Not assessed is not evidence of usefulness. Later feedback replaces the earlier assessment, including any previous range.</p>
+        <p>Coverage includes only explicitly recorded tasks first seen in the selected window. Arbitrary reads do not create tasks. Corrections do not move a task to a newer window. Missing tasks and missing estimates are never extrapolated.</p>
+        <p>Effort is the sum of optional low–high estimates from assessed tasks only. Human-confirmed feedback requires administrator authentication; agent reports are labelled separately. Neither proves causality. No automatic minutes come from searches or findings.</p>
+        <p id="impact-basis">No assessments yet.</p>
+        <p id="impact-range-basis">No effort estimates yet.</p>
+        <p id="impact-activity">Operational search activity is not time saved.</p>
+        <p id="impact-duration">Reported task duration difference: no paired reports.</p>
+        <p>Duration difference is reported baseline minus actual, including negatives. It is not a causal saving and is never added to effort estimates. CI reports without task IDs cannot be deduplicated by task.</p>
+    </details>
+    <details class="progressive-details">
+        <summary>Optional task feedback</summary>
+        <p>Give feedback for a task, not each search or document read. Use the same task or issue reference to correct earlier feedback. Leave effort blank unless it was assessed.</p>
+        <form id="impact-assessment-form">
+            <fieldset id="impact-assessment-fields" disabled>
+                <legend>Assess one task</legend>
+                <label for="impact-task-id">Task or issue reference</label>
+                <input id="impact-task-id" required maxlength="200" autocomplete="off" aria-describedby="impact-reference-help">
+                <p id="impact-reference-help">For example BUG-123 or a short reusable name; use the same reference to correct feedback.</p>
+                <label for="impact-assessment">Knowledge usefulness</label>
+                <select id="impact-assessment">
+                    <option value="not_assessed">Not assessed</option>
+                    <option value="useful">Useful</option>
+                    <option value="not_useful">Not useful</option>
+                </select>
+                <label for="impact-effort-choice">Optional effort avoided</label>
+                <select id="impact-effort-choice" aria-describedby="impact-scenario-help" disabled>
+                    <option value="">Not assessed — no estimate</option>
+                    <option value="custom">Enter my own low–high range</option>
+                    <option value="lookup">Illustrative lookup: 1–5 minutes</option>
+                    <option value="context">Illustrative context: 5–20 minutes</option>
+                    <option value="solution">Illustrative solution: 15–60 minutes</option>
+                    <option value="debug">Illustrative debugging: 30–120 minutes</option>
+                </select>
+                <p id="impact-scenario-help">Illustrative user choices, NOT benchmarks. No scenario is selected automatically. Positive effort avoided requires Useful. A Not useful assessment may explicitly record 0–0.</p>
+                <label for="impact-effort-low">Low minutes (custom only)</label>
+                <input id="impact-effort-low" type="number" min="0" max="10080" step="any" disabled>
+                <label for="impact-effort-high">High minutes (custom only)</label>
+                <input id="impact-effort-high" type="number" min="0" max="10080" step="any" disabled>
+                <label for="impact-basis-choice">Feedback basis</label>
+                <select id="impact-basis-choice">
+                    <option value="human">Human-confirmed — requires administrator authentication</option>
+                    <option value="agent">Agent-reported — not human confirmation</option>
+                </select>
+                <button class="btn" type="submit">Save task feedback</button>
+            </fieldset>
+        </form>
+        <p id="impact-write-status" role="status" aria-live="polite"></p>
+    </details>
+</section>

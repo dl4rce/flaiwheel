@@ -62,6 +62,30 @@ def test_local_policy_changes_require_basic_admin_and_stale_grants_conflict(web)
     assert web.client.get("/api/bugfix-sharing").json()["destinations"] == {}
 
 
+def test_project_learning_uses_existing_factory_basic_admin_and_configured_search(web):
+    url = "/api/bugfix-learning?project=one"
+    loaded = web.client.get(url).json()
+    body = {"expected_revision": loaded["revision"], "read_from": [], "allow_as_source": True}
+    for headers in ({}, {"Authorization": "Bearer agent"}):
+        assert web.client.put(url, json=body, headers=headers).status_code == 401
+    assert web.client.put(url, json=body, auth=("admin", "wrong")).status_code == 401
+    allowed = web.client.put(url, json=body, auth=("admin", "password"))
+    assert allowed.status_code == 200
+    assert allowed.json()["allow_as_source"] is True
+    destination = "/api/bugfix-learning?project=two"
+    saved = web.client.put(destination, json={
+        "expected_revision": allowed.json()["revision"], "read_from": ["one"]},
+        auth=("admin", "password"))
+    assert saved.status_code == 200
+    assert saved.json()["read_from"] == ["one"]
+    assert web.registry.bugfix_sharing.snapshot().enabled is True
+    result = web.client.post("/api/search?project=two", json={"query": "fix", "type_filter": "bugfix"})
+    assert [(hit["source_project"], hit["sharing"]) for hit in result.json()["results"]] == [
+        ("two", "local"), ("one", "shared")]
+    assert web.registry.active == "two"
+    assert web.client.put(url, json=body, auth=("admin", "password")).status_code == 409
+
+
 def test_assets_are_local_known_authenticated_and_initial_panel_is_mounted(web):
     page = web.client.get("/").text
     assert 'id="bugfix-sharing-panel"' in page
@@ -78,8 +102,11 @@ def test_assets_are_local_known_authenticated_and_initial_panel_is_mounted(web):
     assert web.client.get("/templates/sharing-panel.html").status_code == 404
     stats = page.split('async function loadStats()', 1)[1].split('async function', 1)[0]
     assert 'refreshSharingPanel' not in stats
-    refresh = page.split('function refreshSharingPanel()', 1)[1].split('function refreshKnowledgeProject', 1)[0]
-    assert '!save.disabled' in refresh and "aria-busy" in refresh
+    refresh = page.split('function refreshSharingPanel()', 1)[1].split('function refreshFactsProject', 1)[0]
+    assert 'getLearningPanelProject() === currentProject' in refresh
+    assert 'learningPanelCanSwitchProject(currentProject)' in refresh
+    assert 'window.loadBugfixSharingPanel();' in refresh
+    assert 'sharingPanelProject' not in refresh and 'getElementById' not in refresh
     assert 'refreshSharingPanel();' in page.split('async function loadProjects()', 1)[1].split('function switchProject()', 1)[0]
 
 
@@ -149,47 +176,67 @@ def test_project_prune_persistence_failure_is_sanitized(web):
 
 
 @pytest.mark.parametrize("initial_project", ["", "one"])
-def test_project_switch_preserves_global_draft_and_inflight_request(web, initial_project):
+def test_project_switch_delegates_to_bound_panel_and_preserves_pending_edits(web, initial_project):
     if not shutil.which("node"):
         pytest.skip("Node.js unavailable")
     page = web.client.get("/").text
     function = page.split('    function refreshSharingPanel()', 1)[1].split(
-        '    function refreshKnowledgeProject()', 1)[0]
+        '    function refreshFactsProject()', 1)[0]
     script = """
 const assert = require('node:assert/strict');
-let currentProject = 'one', sharingPanelProject = null, calls = 0;
+let currentProject = INITIAL_PROJECT, boundProject = null, calls = 0;
 let dirty = false, busy = false;
-const status = {};
-const window = {loadBugfixSharingPanel: () => { calls++; }};
-const document = {getElementById: id => id.endsWith('-save') ? {disabled: !dirty}
-    : id.endsWith('-panel') ? {getAttribute: () => String(busy)} : status};
+const checks = [];
+const window = {
+    getLearningPanelProject: () => boundProject,
+    learningPanelCanSwitchProject: next => {
+        checks.push(next);
+        return next === boundProject || (!dirty && !busy);
+    },
+    loadBugfixSharingPanel: () => { calls++; boundProject = currentProject; },
+};
 function refreshSharingPanel()""" + function + """
-currentProject = INITIAL_PROJECT;
 refreshSharingPanel();
 assert.equal(calls, 1);
-assert.equal(sharingPanelProject, INITIAL_PROJECT);
+assert.equal(boundProject, INITIAL_PROJECT);
+assert.deepEqual(checks, [INITIAL_PROJECT]);
 refreshSharingPanel();
 assert.equal(calls, 1);
+assert.equal(checks.length, 1);
 currentProject = 'one';
 refreshSharingPanel();
 assert.equal(calls, INITIAL_PROJECT ? 1 : 2);
-calls = 1;
+assert.equal(boundProject, 'one');
+const beforeSwitch = calls;
 dirty = true;
 currentProject = 'two';
 refreshSharingPanel();
-assert.equal(calls, 1);
-assert.equal(sharingPanelProject, 'one');
-assert.match(status.textContent, /preserved/);
+assert.equal(calls, beforeSwitch);
+assert.equal(boundProject, 'one');
+assert.equal(checks.at(-1), 'two');
+currentProject = 'one';
+const beforeReturn = checks.length;
+refreshSharingPanel();
+assert.equal(calls, beforeSwitch);
+assert.equal(checks.length, beforeReturn);
+currentProject = 'two';
 dirty = false;
 busy = true;
 refreshSharingPanel();
-assert.equal(calls, 1);
+assert.equal(calls, beforeSwitch);
+assert.equal(boundProject, 'one');
 busy = false;
 refreshSharingPanel();
-assert.equal(calls, 2);
-assert.equal(sharingPanelProject, 'two');
+assert.equal(calls, beforeSwitch + 1);
+assert.equal(boundProject, 'two');
 refreshSharingPanel();
-assert.equal(calls, 2);
+assert.equal(calls, beforeSwitch + 1);
+// An explicit panel Reload can change its binding without updating the page.
+// The next selector change must consult the live getter, not a stale tracker.
+boundProject = 'one';
+refreshSharingPanel();
+assert.equal(calls, beforeSwitch + 2);
+assert.equal(boundProject, 'two');
 """
     script = script.replace("INITIAL_PROJECT", repr(initial_project))
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

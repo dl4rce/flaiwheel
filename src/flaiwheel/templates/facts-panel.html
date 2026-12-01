@@ -1,63 +1,86 @@
 <section id="facts-panel" class="card" aria-labelledby="facts-heading">
-    <h2 id="facts-heading">Local facts and relations</h2>
-    <p>Explicit assertions, not inferred truth. New facts are UNVERIFIED. Corrections create another record; nothing here automatically invalidates knowledge or merges entities. Use stable, exact subject IDs across records.</p>
-    <p id="facts-status" role="status" aria-live="polite" aria-atomic="true">Select a project to load facts.</p>
+    <h2 id="facts-heading">Current system information</h2>
+    <p>Addresses, locations and dependencies recorded for this project. Current means not retired, not necessarily confirmed. Different reported values are kept side by side for review.</p>
+    <p id="facts-status" role="status" aria-live="polite" aria-atomic="true">Select a project to load system information.</p>
     <p id="facts-write-status" role="status" aria-live="polite" aria-atomic="true"></p>
-    <form id="facts-filter-form">
-        <fieldset id="facts-filter-fields">
-            <legend>View local facts</legend>
-            <label for="facts-view">Scope</label>
-            <select id="facts-view"><option value="current">Current lifecycle (includes unverified)</option><option value="history">All history</option><option value="asof">Valid as of (all lifecycle states)</option></select>
-            <label for="facts-asof">As-of instant (ISO 8601 with time zone)</label>
-            <input id="facts-asof" type="text" placeholder="2026-12-01T12:00:00Z" aria-describedby="facts-time-help" disabled>
-            <label for="facts-environment-filter">Environment (optional, exact match)</label>
-            <input id="facts-environment-filter" type="text" maxlength="200">
-            <button type="submit" class="btn">Load facts</button>
-        </fieldset>
-    </form>
-    <p id="facts-time-help">Times must include Z (UTC) or an explicit offset, for example 2026-12-01T14:00:00+02:00. No browser-local conversion. Blank validity means unknown, not current time. As-of uses valid_from ≤ instant &lt; valid_to and excludes unknown validity starts; it does not reconstruct what was recorded at that time.</p>
-    <div class="facts-table-wrap" tabindex="0" role="region" aria-label="Facts table, scroll horizontally if needed">
-        <table><caption>Project-local fact assertions</caption><thead><tr><th scope="col">ID / review</th><th scope="col">Subject → predicate → object</th><th scope="col">Environment / state</th><th scope="col">Times (with zone)</th><th scope="col">Evidence / relations</th></tr></thead><tbody id="facts-rows"></tbody></table>
+    <div id="facts-cards" class="summary-grid" aria-label="Systems grouped by exact ID and environment"></div>
+    <div id="facts-empty" hidden>
+        <p id="facts-empty-message">No system information yet. Record an address, location or dependency to make it easier to find later.</p>
+        <button id="facts-empty-add" type="button" class="btn">Add system info</button>
     </div>
-    <details>
-        <summary>Add an unverified assertion or correction</summary>
-        <form id="facts-add-form" aria-describedby="facts-add-help facts-time-help">
-            <p id="facts-add-help">Human review is separate in Knowledge Health. Optional replaces IDs record a relation only; old records remain unchanged. Source revision is supplied evidence, not an attestation.</p>
+    <details id="facts-add-details" class="progressive-details">
+        <summary>Add system info</summary>
+        <form id="facts-add-form" aria-describedby="facts-add-help">
+            <p id="facts-add-help">Saved as unverified until a human reviews it in Knowledge Health. Record non-secret information only: no passwords, tokens or credential-bearing URLs. Nothing is probed or fetched.</p>
             <fieldset id="facts-add-fields" disabled>
-                <legend>New UNVERIFIED fact</legend>
-                <label for="facts-subject">Stable subject ID (required)</label><input id="facts-subject" required maxlength="200" placeholder="service-payments">
-                <label for="facts-predicate">Predicate (required)</label><input id="facts-predicate" required maxlength="200" placeholder="endpoint">
-                <label for="facts-object">Object / value (required)</label><textarea id="facts-object" required maxlength="4000" rows="2"></textarea>
+                <legend>System details</legend>
+                <label for="facts-type">Information type</label>
+                <select id="facts-type">
+                    <option value="endpoint">Service address</option>
+                    <option value="host">Server/container</option>
+                    <option value="deployed_at">Deployment location</option>
+                    <option value="depends_on">Dependency</option>
+                    <option value="custom">Custom (advanced)</option>
+                </select>
+                <label for="facts-name">Name</label><input id="facts-name" required maxlength="140" placeholder="Payments service" aria-describedby="facts-id-help">
+                <p id="facts-id-help">A safe, unique stable ID is generated from the name, never from an address. To add details to the same system, reuse its exact stable ID under Advanced. Names are used to generate IDs, not stored separately.</p>
                 <label for="facts-environment">Environment (required)</label><input id="facts-environment" required maxlength="200" placeholder="production">
-                <label for="facts-observed-at">Observed at (optional zoned ISO instant)</label><input id="facts-observed-at" type="text" maxlength="100">
-                <label for="facts-valid-from">Valid from (optional zoned ISO instant)</label><input id="facts-valid-from" type="text" maxlength="100">
-                <label for="facts-valid-to">Valid to, exclusive (optional zoned ISO instant)</label><input id="facts-valid-to" type="text" maxlength="100">
-                <label for="facts-source-path">Source Markdown path (optional, project-relative)</label><input id="facts-source-path" maxlength="4096">
-                <label for="facts-source-revision">Source revision (optional)</label><input id="facts-source-revision" maxlength="200">
-                <label for="facts-depends-on">Depends on entity IDs (optional, one per line)</label><textarea id="facts-depends-on" rows="2"></textarea>
-                <label for="facts-replaces">Replaces record IDs (optional, one per line)</label><textarea id="facts-replaces" rows="2"></textarea>
-                <button class="btn" type="submit">Add UNVERIFIED fact</button>
+                <label id="facts-object-label" for="facts-object">Service address (required)</label><textarea id="facts-object" required maxlength="4000" rows="2" aria-describedby="facts-context-help"></textarea>
+                <p id="facts-context-help">An address such as https://payments.example.invalid:8443 — without credentials. This is a record, not a connection check.</p>
+                <label for="facts-source-path">Evidence document (optional, existing project-relative Markdown path)</label><input id="facts-source-path" maxlength="4096" placeholder="setup/payments.md">
+                <details id="facts-add-advanced" class="progressive-details">
+                    <summary>Advanced: stable ID, custom property, times and relations</summary>
+                    <label for="facts-subject">Stable subject ID (required)</label><input id="facts-subject" required maxlength="200" placeholder="service-payments" aria-describedby="facts-id-help">
+                    <label for="facts-predicate">Property / predicate (required; choose Custom to edit)</label><input id="facts-predicate" required maxlength="200" value="endpoint" readonly>
+                    <label for="facts-observed-at">Observed at (optional zoned ISO instant)</label><input id="facts-observed-at" type="text" maxlength="100" aria-describedby="facts-time-help">
+                    <label for="facts-valid-from">Valid from (optional zoned ISO instant)</label><input id="facts-valid-from" type="text" maxlength="100" aria-describedby="facts-time-help">
+                    <label for="facts-valid-to">Valid to, exclusive (optional zoned ISO instant)</label><input id="facts-valid-to" type="text" maxlength="100" aria-describedby="facts-time-help">
+                    <label for="facts-source-revision">Source revision (optional, asserted not attested)</label><input id="facts-source-revision" maxlength="200">
+                    <label for="facts-depends-on">Depends on entity IDs (optional, one per line)</label><textarea id="facts-depends-on" rows="2"></textarea>
+                    <label for="facts-replaces">Replaces record IDs (optional, one per line; does not retire them)</label><textarea id="facts-replaces" rows="2"></textarea>
+                    <p id="facts-time-help">Times need Z (UTC) or an explicit offset, e.g. 2026-12-01T14:00:00+02:00. No browser-local conversion. Blank validity means unknown, not now. Optional replaces IDs record a relation only; earlier records stay unchanged.</p>
+                </details>
+                <button class="btn" type="submit">Save unverified system info</button>
             </fieldset>
         </form>
     </details>
-    <form id="facts-conflict-form">
-        <fieldset id="facts-conflict-fields" disabled>
-            <legend>Conflict candidates — never accepted corrections</legend>
-            <p>Explicitly declare predicates single-valued for this query only. Candidate overlap does not establish which assertion is correct. Includes history; no automatic invalidation.</p>
-            <label for="facts-single-valued">Single-valued predicates (one per line, required)</label><textarea id="facts-single-valued" required rows="2" placeholder="endpoint"></textarea>
-            <button class="btn" type="submit">Find candidates</button>
-        </fieldset>
-    </form>
-    <p id="facts-conflict-status" role="status" aria-live="polite"></p><ul id="facts-conflicts"></ul>
-    <form id="facts-impact-form">
-        <fieldset id="facts-impact-fields" disabled>
-            <legend>Bounded inbound impact</legend>
-            <p>Lists dependent and replacement entity IDs, not automatic changes or proof of a fault. Limits: 8 relation hops, 100 entities, 10,000 scanned documents.</p>
-            <label for="facts-entity">Stable entity ID (required)</label><input id="facts-entity" required maxlength="200">
-            <button class="btn" type="submit">List potential impact</button>
-        </fieldset>
-    </form>
-    <p id="facts-impact-status" role="status" aria-live="polite"></p><ul id="facts-impact"></ul>
+    <details id="facts-advanced" class="progressive-details">
+        <summary>Advanced: filters, historical records, raw assertions and relations</summary>
+        <form id="facts-filter-form">
+            <fieldset id="facts-filter-fields">
+                <legend>Filter records (up to 25 at a time)</legend>
+                <label for="facts-subject-filter">Stable subject ID (optional, exact match)</label><input id="facts-subject-filter" maxlength="200">
+                <label for="facts-environment-filter">Environment (optional, exact match)</label><input id="facts-environment-filter" maxlength="200">
+                <label for="facts-view">Scope</label>
+                <select id="facts-view"><option value="current">Current records (includes unverified)</option><option value="history">All history — may no longer be current</option><option value="asof">Valid as of — all lifecycle states</option></select>
+                <label for="facts-asof">As-of instant (ISO 8601 with time zone)</label>
+                <input id="facts-asof" type="text" placeholder="2026-12-01T12:00:00Z" disabled>
+                <p>As-of uses valid_from ≤ instant &lt; valid_to and excludes unknown starts. It does not reconstruct what was recorded at that time.</p>
+                <button type="submit" class="btn">Load records</button>
+            </fieldset>
+        </form>
+        <div class="facts-table-wrap" tabindex="0" role="region" aria-label="Raw assertions table, scroll horizontally if needed">
+            <table><caption id="facts-table-caption">Raw current assertions (includes unverified)</caption><thead><tr><th scope="col">ID / review</th><th scope="col">Subject → predicate → object</th><th scope="col">Environment / state</th><th scope="col">Times (with zone)</th><th scope="col">Evidence / relations</th></tr></thead><tbody id="facts-rows"></tbody></table>
+        </div>
+        <form id="facts-conflict-form">
+            <fieldset id="facts-conflict-fields" disabled>
+                <legend>Conflict candidates — never accepted corrections</legend>
+                <p>Explicitly declare predicates single-valued for this query only. Candidate overlap does not establish which assertion is correct. Includes history; no automatic invalidation.</p>
+                <label for="facts-single-valued">Single-valued predicates (one per line, required)</label><textarea id="facts-single-valued" required rows="2" placeholder="endpoint"></textarea>
+                <button class="btn" type="submit">Find candidates</button>
+            </fieldset>
+        </form>
+        <p id="facts-conflict-status" role="status" aria-live="polite"></p><ul id="facts-conflicts"></ul>
+        <form id="facts-impact-form">
+            <fieldset id="facts-impact-fields" disabled>
+                <legend>Bounded inbound impact</legend>
+                <p>Lists dependent and replacement entity IDs, not automatic changes or proof of a fault. Limits: 8 relation hops, 100 entities, 10,000 scanned documents.</p>
+                <label for="facts-entity">Stable entity ID (required)</label><input id="facts-entity" required maxlength="200">
+                <button class="btn" type="submit">List potential impact</button>
+            </fieldset>
+        </form>
+        <p id="facts-impact-status" role="status" aria-live="polite"></p><ul id="facts-impact"></ul>
+    </details>
 </section>
 <style>
     #facts-panel .facts-table-wrap { overflow-x: auto; }

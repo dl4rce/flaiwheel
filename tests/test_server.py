@@ -467,8 +467,12 @@ class TestTelemetryPersistenceAndImpact:
         metrics = server_env["mcp"].get_impact_metrics(project="test", days=30)
         assert metrics["ci_reports"] >= 1
         assert metrics["guardrail_violations_found"] >= 3
-        assert metrics["regressions_avoided"] >= 2
-        assert metrics["estimated_time_saved_minutes"] > 0
+        assert metrics["findings"]["reported_fixed"] == 2
+        assert metrics["reported_duration"]["difference_minutes"] == 15.0
+        assert metrics["reuse"]["status"] == "not_assessed"
+        assert metrics["effort_range"]["low_minutes"] is None
+        assert metrics["regressions_avoided"] is None
+        assert metrics["estimated_time_saved_minutes"] is None
 
 
 class TestFrontmatterAutoEmission:

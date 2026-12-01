@@ -1,11 +1,18 @@
-"""Future read-only bugfix federation; not wired into MCP or the Web UI.
+"""Read-only bugfix federation and revision-guarded learning configuration.
 
 Contract: construct one BugfixSharing(registry, policy_path) per instance. Trusted
 administration code calls save_policy(enabled=..., source_opt_ins=[...],
-destinations={destination: [source, ...]}). This is configuration, NOT an
-authorization boundary: the future server must authorize policy updates. Search
-accepts only a destination, never a caller-provided source list. local_only can
-narrow access but cannot broaden it. No session/project binding is changed.
+destinations={destination: [source, ...]}). Project checklists use save_learning
+to merge one destination and optionally its independent source permission. This
+is configuration, NOT an authorization boundary: HTTP adapters must authorize
+policy updates. Search accepts only a destination, never a caller-provided source
+list. local_only can narrow access but cannot broaden it. No session/project
+binding is changed.
+
+Version 1 global pauses remain unchanged until an explicit checklist save. That
+save migrates to version 2 per-destination pauses, preserving unrelated paused
+grants without resuming them. Version 2 enabled is derived from active grants;
+legacy full-policy writes preserve individual pauses and can still pause all.
 
 Policy snapshots expose a canonical content revision. External policy writers
 must pass expected_revision to avoid silently restoring revoked grants. Comparison
@@ -47,10 +54,12 @@ class SharingPolicy:
     enabled: bool = False
     source_opt_ins: tuple[str, ...] = ()
     destinations: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    version: int = 1
+    paused_destinations: tuple[str, ...] = ()
 
     @property
     def revision(self) -> str:
-        """Opaque content revision; persisted policy schema stays at version 1."""
+        """Opaque content revision, including per-destination pauses in version 2."""
         canonical = json.dumps(_serialize(self), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -100,12 +109,16 @@ def _names(value, known: set[str]) -> tuple[str, ...]:
 
 
 def _validate(data, known: set[str]) -> SharingPolicy:
-    if not isinstance(data, dict) or set(data) != {
-        "version", "enabled", "source_opt_ins", "destinations"
-    }:
+    if not isinstance(data, dict) or type(data.get("version")) is not int:
         raise ValueError("Invalid sharing policy schema")
-    if type(data["version"]) is not int or data["version"] != 1:
+    version = data["version"]
+    if version not in (1, 2):
         raise ValueError("Unsupported sharing policy version")
+    fields = {"version", "enabled", "source_opt_ins", "destinations"}
+    if version == 2:
+        fields.add("paused_destinations")
+    if set(data) != fields:
+        raise ValueError("Invalid sharing policy schema")
     if type(data["enabled"]) is not bool or not isinstance(data["destinations"], dict):
         raise ValueError("Invalid sharing policy values")
     sources = _names(data["source_opt_ins"], known)
@@ -117,16 +130,24 @@ def _validate(data, known: set[str]) -> SharingPolicy:
         if destination in allowed or not set(allowed).issubset(sources):
             raise ValueError("Grants require source opt-in and must not include self")
         grants.append((destination, allowed))
-    return SharingPolicy(data["enabled"], sources, tuple(sorted(grants)))
+    paused = _names(data["paused_destinations"], known) if version == 2 else ()
+    if not set(paused).issubset(data["destinations"]):
+        raise ValueError("Only configured destinations can be paused")
+    if version == 2 and data["enabled"] != any(values and name not in paused for name, values in grants):
+        raise ValueError("Version 2 enabled must reflect active destination grants")
+    return SharingPolicy(data["enabled"], sources, tuple(sorted(grants)), version, paused)
 
 
 def _serialize(policy: SharingPolicy) -> dict:
-    return {
-        "version": 1,
+    data = {
+        "version": policy.version,
         "enabled": policy.enabled,
         "source_opt_ins": list(policy.source_opt_ins),
         "destinations": {name: list(sources) for name, sources in policy.destinations},
     }
+    if policy.version == 2:
+        data["paused_destinations"] = list(policy.paused_destinations)
+    return data
 
 
 class BugfixSharing:
@@ -173,9 +194,61 @@ class BugfixSharing:
         with self._lock:
             if expected_revision is not None and expected_revision != self._policy.revision:
                 raise PolicyConflict("Sharing policy changed; reload before saving")
-            policy = _validate({"version": 1, "enabled": enabled,
-                                "source_opt_ins": source_opt_ins,
-                                "destinations": destinations}, set(self._contexts()))
+            data = {"version": 1, "enabled": enabled,
+                    "source_opt_ins": source_opt_ins, "destinations": destinations}
+            if self._policy.version == 2:
+                _validate(data, set(self._contexts()))
+                # Legacy full-policy writers must not accidentally resume migrated pauses.
+                paused = (set(self._policy.paused_destinations) & destinations.keys()
+                          if enabled else set(destinations))
+                data.update(version=2, paused_destinations=sorted(paused),
+                            enabled=any(values and name not in paused
+                                        for name, values in destinations.items()))
+            policy = _validate(data, set(self._contexts()))
+            self._persist(policy)
+            return policy
+
+    def save_learning(self, destination: str, *, read_from: list[str],
+                      expected_revision: str, allow_as_source: bool | None = None) -> SharingPolicy:
+        """Merge one destination without granting authority over other sources.
+
+        Version 1 globally paused grants become individually paused in version 2.
+        Only saving a destination's explicit checklist resumes that destination;
+        unrelated paused grants are retained, never silently reactivated.
+        """
+        with self._lock:
+            old = self._policy
+            if expected_revision != old.revision:
+                raise PolicyConflict("Sharing policy changed; reload before saving")
+            known = set(self._contexts())
+            if destination not in known:
+                raise ValueError("Unknown destination project")
+            selected = _names(read_from, known)
+            if destination in selected or not set(selected).issubset(old.source_opt_ins):
+                raise ValueError("Selected sources must opt in independently")
+            if allow_as_source is not None and type(allow_as_source) is not bool:
+                raise ValueError("Source permission must be a boolean")
+            sources = set(old.source_opt_ins)
+            grants = {name: list(values) for name, values in old.destinations}
+            paused = (set(old.paused_destinations) if old.version == 2
+                      else set(grants) if not old.enabled else set())
+            if allow_as_source is True:
+                sources.add(destination)
+            elif allow_as_source is False:
+                sources.discard(destination)
+                grants = {name: [source for source in values if source != destination]
+                          for name, values in grants.items()}
+            if selected:
+                grants[destination] = list(selected)
+            else:
+                grants.pop(destination, None)
+            paused.discard(destination)
+            paused.intersection_update(grants)
+            policy = _validate({"version": 2,
+                                "enabled": any(values and name not in paused
+                                               for name, values in grants.items()),
+                                "source_opt_ins": sorted(sources), "destinations": grants,
+                                "paused_destinations": sorted(paused)}, known)
             self._persist(policy)
             return policy
 
@@ -201,11 +274,14 @@ class BugfixSharing:
         """
         with self._lock:
             policy = self._policy
+            grants = tuple((dest, tuple(source for source in sources if source != name))
+                           for dest, sources in policy.destinations if dest != name)
+            paused = tuple(dest for dest in policy.paused_destinations if dest != name)
             pruned = SharingPolicy(
-                policy.enabled,
+                (any(sources and dest not in paused for dest, sources in grants)
+                 if policy.version == 2 else policy.enabled),
                 tuple(source for source in policy.source_opt_ins if source != name),
-                tuple((dest, tuple(source for source in sources if source != name))
-                      for dest, sources in policy.destinations if dest != name),
+                grants, policy.version, paused,
             )
             self._persist(pruned)
             return pruned
@@ -244,7 +320,7 @@ class BugfixSharing:
         except Exception:
             raise LocalSearchError(destination) from None
         sources = []
-        if policy.enabled and not local_only:
+        if policy.enabled and destination not in policy.paused_destinations and not local_only:
             sources = [name for name in dict(policy.destinations).get(destination, ())
                        if name != destination and name in policy.source_opt_ins
                        and name in contexts]

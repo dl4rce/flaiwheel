@@ -76,7 +76,7 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 - **Ingest quality gate** — files with critical issues are automatically skipped during indexing (never deleted — you own your files)
 - **Auto-syncs via Git** — pulls AND pushes to a dedicated knowledge repo
 - **Tool telemetry (persistent)** — tracks every MCP call per project (searches, writes, misses, patterns), detects knowledge gaps, and nudges agents to document — persisted across restarts and visible in the Web UI
-- **Impact metrics API** — `/api/impact-metrics` computes estimated time saved + regressions avoided; CI pipelines can post guardrail outcomes to `/api/telemetry/ci-guardrail-report`
+- **Evidence-led impact** — `/api/impact` separates observed search activity, explicitly assessed task-level knowledge reuse, optional effort ranges and reported CI findings; a search hit never becomes minutes saved or a regression avoided. See the [impact methodology](docs/impact-methodology.md).
 - **Proactive quality checks** — automatically validates knowledge base after every reindex
 - **Knowledge Bootstrap** — "This is the Way": analyse messy repos, classify files, detect duplicates, propose a cleanup plan, execute with user approval (never deletes files)
 - **Cold-Start Codebase Analyzer** — `analyze_codebase(path)` scans a source code directory entirely server-side (zero tokens, zero cloud). Uses Python's built-in `ast` module for Python, regex for TypeScript/JavaScript, the existing MiniLM embedding model for classification and duplicate detection. Returns a single `bootstrap_report.md` with language distribution, category map, top 20 files to document first ranked by documentability score, duplicate pairs, and coverage gaps. Reduces cold-start token cost by ~90% on legacy codebases.
@@ -85,7 +85,49 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
-## 🚀 What’s New in v3.21.0 — Local facts, explicit time, traceable relationships
+## 🚀 What’s New in v3.22.0 — Task-focused administration
+
+- **Review what needs attention first.** Knowledge Health starts with an attention queue, not every unverified document. Even a project with 1,000 documents shows at most 25 compact rows per page; search, evidence, full text and history open only when needed.
+- **Choose which projects to learn from.** A per-project checklist replaces the default sharing matrix. Saving one or more eligible sources activates learning for that destination; saving none keeps it local. Select all means currently available sources, with individual exclusions—not an automatic subscription to future projects.
+- **Read system information as cards.** Reported endpoints, hosts, deployment locations and dependencies are grouped by stable system ID and environment. Guided entry replaces raw fields by default; competing assertions and verification limits stay visible.
+- **Set up clients progressively.** The Connection guide starts with a compact transport/authentication summary and copyable MCP address; client-specific setup, certificate trust and technical details remain available without implying that a client has connected successfully.
+- **Distinguish activity from assessed reuse.** Impact shows observed search activity separately from useful knowledge reused, findings fixed before merge (reported), and optional estimated effort avoided. Coverage and human-confirmed versus agent-reported labels accompany assessments; no automatic hit-to-minutes calculation is used.
+
+### Knowledge Health: attention, then evidence
+
+The default **Needs attention** queue highlights pending reviews/proposals, overdue reviews, changes since verification, conflicting decisions and audit warnings. **Unverified** is not automatically urgent: never-reviewed knowledge alone does not require attention, while changed-since-verification content can be both unverified and urgent. Use **Search all** and its **Unverified** filter to find these documents, with Previous/Next pagination rather than loading the whole repository into the page.
+
+Select a document to inspect its excerpt and evidence; expand full text, revision details or history only when needed. **Still correct**, **No longer valid** and **Needs review** use the existing administrator Basic-authenticated, revision-bound review workflow. **Later** dismisses the selection without changing knowledge. Stale document/review snapshots require inspection again; agent proposals do not confirm a claim.
+
+The authenticated compact catalog is `GET /api/knowledge/catalog?project=<name>&filter=attention&limit=25`, with query `q`, filters and an opaque `cursor`. Counts are project-wide, not search-result counts. API pages allow at most 100 entries; the UI uses 25. Snapshot changes invalidate a cursor with `409`; refresh the listing rather than reusing it. The catalog is for discovery; exact document inspection and review preconditions remain authoritative.
+
+### Learn from other projects
+
+Choose a project, open **Learn from other projects**, select available sources, then save with administrator Basic credentials. The checklist's **Select all** includes only sources currently available, and individual boxes can be cleared before saving. Newly registered or newly opted-in projects are not selected automatically. A separate permission lets the selected project be offered as a source; it does not add any readers.
+
+A source must opt in. Its recipient cannot override a refusal. Revoking source permission removes incoming grants; opting in again does not restore them. Learning is directional and non-transitive, and affects only configured bugfix searches—not ordinary searches, writes, project binding or repository contents. An advanced read-only overview remains available.
+
+Use authenticated `GET /api/bugfix-learning?project=<name>` and administrator `PUT` on the same route with `expected_revision`, `read_from` and optionally `allow_as_source` for that project. Stale saves return `409`; reload and review, never blindly retry. Legacy globally paused settings require an explicit save: only the edited destination is activated, while unrelated destinations remain paused pending their own decision. The advanced matrix API remains compatible. This is reuse within a trusted organization, not tenant isolation.
+
+### Current system information
+
+Cards group assertions only by exact stable subject ID and environment—not by matching IP address. Each reported value retains its evidence reference and verification status; competing values are not silently resolved. **Last confirmed** comes only from a valid human verification of the current document revision, never its observed or recorded timestamp.
+
+Use guided **Add system information** for endpoint, host, deployment location, dependency or custom property. The name suggests an editable stable ID; an address is a value, not that identity. New information remains unverified. Confirm/report-change actions open the exact source in the same project's Knowledge Health; they do not bypass review permissions. Raw assertions, explicit timestamps, historical queries, conflict candidates and dependency impact remain under advanced controls.
+
+The UI requests `GET /api/facts?project=<name>&view=system&limit=25`. This view caps returned assertions at 25 and warns when cards or competing values may be incomplete; it is not a full inventory or an infrastructure probe. Existing fact API defaults and MCP tools remain compatible.
+
+### Impact: assess a task, not a search hit
+
+Register a stable task ID for the selected project, then record **useful**, **not useful** or **not assessed** knowledge reuse. Optionally choose an effort range when there is a defensible estimate. Repeated searches do not create assessed tasks or increase their value. Coverage is assessed tasks out of explicitly recorded tasks—not all engineering work—and range coverage is shown separately.
+
+`GET /api/impact?project=<name>&days=30` reports activity, reuse, CI findings, effort ranges and reported duration differences separately. Ordinary assessment submissions are labelled **agent-reported**; only the explicit Basic-admin confirmation route labels an assessment **human-confirmed**. These are credential/workflow labels, not independent proof of who acted or of a causal benefit. With no range, effort remains **Not assessed yet**, not an invented zero or extrapolation. See [Impact methodology and limits](docs/impact-methodology.md) for routes, correction rules, optional illustrative ranges and official measurement references.
+
+## Historical release highlights
+
+The sections below describe their respective releases, not current UI workflows or installation defaults. In particular, use the task-focused workflows above instead of the earlier sharing matrix instructions, and the v3.18 connection profiles instead of older HTTP/LAN or MCP-only TLS guidance.
+
+## What’s New in v3.21.0 — Local facts, explicit time, traceable relationships
 
 - **Structured infrastructure assertions** live as ordinary Markdown in `infrastructure-facts/`, with stable subject IDs, predicate/value, environment, evidence references and explicit timestamps. New facts are unverified, never automatically true.
 - **Valid time is not recorded time:** `valid_from`/`valid_to` are timezone-aware half-open intervals; unknown validity remains unknown. `as_of` excludes unknown starts and does not reconstruct what the system knew historically.
@@ -97,7 +139,7 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 Use **Facts** in the existing Web UI, or MCP `create_knowledge_fact`, `list_knowledge_facts`, `fact_conflicts` and `fact_impact`. The Web API uses `/api/facts` plus `/conflicts` and `/impact`, always with an explicit project. Normal search supports type `infrastructure-fact` and shows lifecycle-derived verification.
 
-A stable subject such as `service:flaiwheel-production` identifies the service; its IP/endpoint is a changeable assertion value, not its identity. Supply evidence paths/revisions when available. They are references, not independent attestation. Creation persists a new record before indexing/push; any indexing or synchronization failure is reported separately.
+A fictional stable subject such as `service:example-service` identifies the service; its IP/endpoint is a changeable assertion value, not its identity. Supply evidence paths/revisions when available. They are references, not independent attestation. Creation persists a new record before indexing/push; any indexing or synchronization failure is reported separately.
 
 Current fact lists include active **unverified** assertions. Use Knowledge Health to verify or invalidate the exact revision. Historical lifecycle filtering and `as_of` validity filtering are independent: use both when looking up an old deprecated assertion at its known valid time. Ordinary YAML and generated JSON-valued frontmatter are supported; malformed facts fail explicitly rather than disappearing silently.
 
@@ -149,10 +191,6 @@ MCP adds `inspect_knowledge`, `propose_knowledge_review` and `knowledge_history`
 
 See [connection profiles and migration](#3b-connection-profiles-and-remote-deployment) before exposing either port.
 
-## Historical release highlights
-
-The sections below describe their respective releases, not current installation defaults. In particular, older HTTP/LAN and MCP-only TLS guidance is superseded by the v3.18 connection profiles above.
-
 ## What’s New in v3.17.0 — GitLab alongside GitHub
 
 **Your knowledge. Your Git host. One Flaiwheel.**
@@ -198,7 +236,7 @@ optional packages by themselves.
 
 ## What’s New in v3.15.0 — Flaiwheel issues its own TLS certificate
 
-- **A LAN deployment can now be encrypted without the operator touching a certificate tool.** No public CA will issue for `192.168.178.230`, so the only previous options were `openssl` by hand or a proxy. Set `MCP_SSE_TLS_AUTO=true` and Flaiwheel generates a private CA plus a server certificate on first start, covering the configured hosts and loopback.
+- **A LAN deployment can now be encrypted without the operator touching a certificate tool.** For a private-address deployment (illustrated by documentation-only `192.0.2.10`), the previous options were `openssl` by hand or a proxy. Set `MCP_SSE_TLS_AUTO=true` and Flaiwheel generates a private CA plus a server certificate on first start, covering the configured hosts and loopback.
 - **Everything on Flaiwheel's side is automatic, and repeated starts are safe.** Material is persisted in `/data/tls` and **reused** while it is valid and still covers the requested names — an upgrade does not change the fingerprint, so a client that pinned the CA stays valid. A certificate that has gone stale, stopped covering a host, or lost its matching key is re-issued, with the reason logged.
 - **One thing it genuinely cannot do: make another machine trust the CA.** The container has no access to a client's trust store — the same boundary that forces `mkcert` to run a per-machine step. So the startup log prints the fingerprint and the exact `NODE_EXTRA_CA_CERTS=...` line for the client's env block. That is the floor, and it is real TLS: encryption *and* identity, with the CA pinned by trust-on-first-use.
 - **No `NODE_TLS_REJECT_UNAUTHORIZED=0` anywhere in this path.** The easy way to "make HTTPS work" is to disable verification, which defends against nothing; it is not offered as an option here.
@@ -219,12 +257,12 @@ optional packages by themselves.
 
 ### Previous: v3.13.0 — Observability
 
-- **Flaiwheel now knows whether its knowledge repo is still connected to its remote.** Everything before this reported on pushes that were *attempted*. The failure that hid 325 documents in a Docker volume for 2.5 months attempted nothing: the clone had drifted from its remote, so there was never anything to commit, so no push could fail, so nothing went red. `check_divergence()` compares `HEAD` against `@{u}` and classifies the result as `synced` / `ahead` / `behind` / `diverged` / `no-upstream`.
+- **Flaiwheel now knows whether its knowledge repo is still connected to its remote.** Reporting only attempted pushes can miss synchronization failures: a clone may drift from its remote without producing a failed push. `check_divergence()` compares `HEAD` against `@{u}` and classifies the result as `synced` / `ahead` / `behind` / `diverged` / `no-upstream`.
 - **The "nothing to push" path is where this matters.** That branch used to return an unconditional *"already in sync"*. It now verifies the claim. Divergence is also checked after every successful push (did the commit actually land?), after a rejected push (a rejection is the classic symptom — now named instead of leaving you to read a git error), and on every pull.
 - **A repo that indexes perfectly and pushes nothing is no longer "healthy".** `/health` gains `divergence_status`, `commits_ahead`, `commits_behind` and `last_divergence_at`, and reports `degraded` on `diverged`, `ahead` or `no-upstream`. Being `behind` is the normal state between two pulls and deliberately does *not* alarm.
 - **The agent is told directly.** `write_*` results append an explicit warning when the repo has diverged — including on "nothing to push". A warning in an endpoint nobody polls does not exist; the agent that just wrote the document is the one that needs to know it never left the machine.
 - **Tests: 316 → 335**, against real temp repos including a force-pushed rewritten upstream — the real-world trigger, where a secret purge or a squash silently desynchronises every clone.
-- **This closes the 2026-08-19 incident completely.** The one item that looked outstanding — "watcher path scoping" — was retracted as a misdiagnosis after checking the running container. Its only evidence was the log line `knowledge: update flaiwheel/telemetry.json`, read as one project's file being committed into all 11 repos. The real path is `.flaiwheel/telemetry.json`, *with a leading dot*: the signature of the porcelain off-by-one already fixed in v3.12.2. Every project owns an identically-named telemetry file, so all 11 watchers logged the same mangled string at once — uniformity caused by shared *code*, mistaken for shared *state*.
+- **Corrected telemetry paths do not imply cross-project writes.** The porcelain off-by-one fixed in v3.12.2 could omit the leading dot from `.flaiwheel/telemetry.json` in logs, making project-local files look like shared state. Repeated malformed paths can reflect the same parsing bug, not cross-project contamination.
 
 ### Previous: v3.12.3
 
@@ -587,6 +625,8 @@ On a **shared** host, leave `FLAIWHEEL_AGGRESSIVE_CLEANUP` unset. Those commands
 
 <details>
 <summary>Click to expand manual steps</summary>
+
+Project names, task IDs, hostnames and example paths below are fictional or generic placeholders. Use reserved example domains/documentation address ranges in public examples, never real internal deployment identifiers, customer names or operational logs. Product defaults such as loopback addresses and `/data` describe the software contract, not a particular installation.
 
 ### 1. Create a knowledge repo
 
@@ -1044,12 +1084,19 @@ Instead of waiting for the 300s polling interval, configure a GitHub webhook for
 
 The webhook endpoint verifies the HMAC signature if `MCP_WEBHOOK_SECRET` is set. In remote mode transport authentication also protects this route; GitHub's standard webhook configuration cannot supply the shared bearer header. Do not expose an unauthenticated exception: use an authenticated relay or polling. In local/legacy mode, do not expose the endpoint without authentication and a webhook secret.
 
-### CI Guardrail Telemetry (ROI tracking)
+### Impact evidence and CI guardrail telemetry
 
-Track non-vanity engineering impact directly in Flaiwheel:
+Keep observed activity separate from task assessments and reported CI outcomes:
 
-- **POST** `/api/telemetry/ci-guardrail-report` — CI reports guardrail findings/fixes per PR
-- **GET** `/api/impact-metrics?project=<name>&days=30` — returns estimated time saved + regressions avoided
+- **GET** `/api/impact?project=<name>&days=30` — activity, assessed reuse/coverage, optional effort ranges, reported findings and duration differences
+- **POST** `/api/impact/tasks?project=<name>` — explicitly register a stable task ID; searches do not register tasks
+- **POST** `/api/impact/assessments?project=<name>` — record or correct an agent-reported task assessment; `/api/impact/assessments/human` requires administrator Basic credentials for explicit human confirmation
+- **POST** `/api/impact/ci-reports?project=<name>` — report CI findings, optionally linked to a stable task ID for task-level deduplication
+- **Legacy compatibility:** `/api/impact-metrics` and `/api/telemetry/ci-guardrail-report` remain available. Unsupported time-saved/regressions-avoided estimates are null; unlinked legacy CI reports remain reported observations, not confirmed prevented regressions
+
+An effort range is an explicit assessment, never a reward for searches, result relevance or CI violations. Baseline-minus-actual durations are reported separately, including negative differences; they are not added to estimated effort avoided. See [Impact methodology](docs/impact-methodology.md) for request examples, attribution, deduplication, coverage and limitations.
+
+Legacy CI report example (reported values, not independently verified outcomes):
 
 Example payload:
 
@@ -1157,7 +1204,11 @@ Features:
 - Skipped files indicator (files excluded from indexing due to critical quality issues)
 - **"This is the Way" — Knowledge Bootstrap**: agent-driven project classification + in-repo cleanup (Web UI shows guidance + advanced scan)
 - Multi-project switcher (manage multiple repos from one instance)
-- Client configuration snippets (Cursor, Claude Desktop, Docker)
+- Compact Connection guide summary with client-specific setup/details on demand; generated snippets are not a successful-handshake claim
+- Knowledge Health attention queue with bounded pages, on-demand evidence/history and revision-bound administrator review
+- Per-project learning checklist with explicit source opt-in and current-source selection, not automatic future-project access
+- Current system information cards with guided entry, competing assertions and explicit verification status
+- Impact panel separating observed activity, assessed task reuse/coverage, illustrative effort ranges and reported CI findings
 - Password management
 
 ---
@@ -1172,7 +1223,7 @@ cd flaiwheel
 # Install
 pip install -e ".[dev]"
 
-# Run tests (259 tests covering readers, quality checker, indexer, reranker, health tracker, MCP tools, model migration, multi-project, bootstrap, classification, file-context, cold-start analyzer)
+# Run the standard test suite
 pytest
 
 # Run locally (needs /docs and /data directories)

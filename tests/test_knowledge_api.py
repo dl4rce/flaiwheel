@@ -73,7 +73,7 @@ def review_payload(client, **changes):
 
 def test_explicit_project_no_default_and_unknown_does_not_disclose_names(api):
     client, _ = api
-    for endpoint in ("", "/detail", "/history"):
+    for endpoint in ("", "/catalog", "/detail", "/history"):
         assert client.get("/api/knowledge" + endpoint, params={"path": "guide.md"}, headers=AGENT).status_code == 422
     response = client.get("/api/knowledge", params={"project": "absent"}, headers=AGENT)
     assert response.status_code == 404
@@ -288,6 +288,59 @@ def test_review_holds_project_lock_and_proposal_does_not_accept_decision(api, mo
     response = client.post("/api/knowledge/proposals?project=one", headers=AGENT,
                            json={"path": "guide.md", "reason": "Check", "evidence": "Source", "decision": "verify"})
     assert response.status_code == 422
+
+
+def test_catalog_auth_paging_counts_validation_and_write_invalidation(api):
+    client, contexts = api
+    assert client.get("/api/knowledge/catalog?project=one").status_code == 401
+    assert client.get("/api/knowledge/catalog?project=absent", headers=AGENT).status_code == 404
+    docs = Path(contexts["one"].merged_config.docs_path)
+    for number in range(30):
+        (docs / f"item-{number:02}.md").write_text(f"# Item {number}\nLarge body not in catalog.\n")
+    url = "/api/knowledge/catalog?project=one"
+    default = client.get(url, headers=AGENT).json()
+    assert default["limit"] == 25 and default["total"] == 0
+    assert default["counts"]["all"] == 31
+    page = client.get(url + "&filter=all", headers=AGENT).json()
+    assert len(page["items"]) == 25 and page["next_cursor"]
+    query = client.get(url + "&filter=all&q=Item+29", headers=AGENT).json()
+    assert query["total"] == 1 and query["counts"] == page["counts"]
+    assert "Large body" not in str(page)
+    cursor = page["next_cursor"]
+    second = client.get(url, params={"project": "one", "filter": "all", "cursor": cursor}, headers=AGENT)
+    assert second.status_code == 200 and len(second.json()["items"]) == 6
+    assert second.json()["snapshot"] == page["snapshot"]
+    assert client.get(url + "&filter=all&cursor=garbage", headers=AGENT).status_code == 400
+    assert client.get(url, params={"project": "one", "filter": "unverified", "cursor": cursor}, headers=AGENT).status_code == 400
+    for query in ("limit=0", "limit=101", "filter=invalid"):
+        assert client.get(url + "&" + query, headers=AGENT).status_code == 422
+    proposal = {"path": "guide.md", "reason": "Changed upstream", "evidence": "Source reference"}
+    assert client.post("/api/knowledge/proposals?project=one", json=proposal, headers=AGENT).status_code == 201
+    assert client.get(url, params={"project": "one", "filter": "all", "cursor": cursor}, headers=AGENT).status_code == 409
+    attention = client.get(url, headers=AGENT).json()
+    assert attention["total"] == 1 and attention["items"][0]["proposal_count"] == 1
+    assert client.get("/api/knowledge/catalog?project=two", headers=AGENT).json()["total"] == 0
+    body = review_payload(client)
+    assert client.post("/api/knowledge/reviews?project=one", json=body, headers=ADMIN).status_code == 201
+    assert client.get(url, headers=AGENT).json()["total"] == 0
+    first = client.get(url + "&filter=all", headers=AGENT).json()
+    refreshed = client.get(url + "&filter=all&refresh=true", headers=AGENT).json()
+    assert refreshed["snapshot"] != first["snapshot"]
+    assert client.get(url, params={"project": "one", "filter": "all", "cursor": first["next_cursor"]}, headers=AGENT).status_code == 409
+
+
+def test_catalog_cannot_supply_a_stale_verification_for_live_detail(api):
+    client, contexts = api
+    assert client.post("/api/knowledge/reviews?project=one", json=review_payload(client), headers=ADMIN).status_code == 201
+    result = client.get("/api/knowledge/catalog?project=one&filter=all", headers=AGENT).json()
+    assert result["items"][0]["verification"] == "verified"
+    stale = review_payload(client)
+    (Path(contexts["one"].merged_config.docs_path) / "guide.md").write_text("# Changed in Git\n")
+    assert current(client)["verification"] == "unverified"
+    assert client.post("/api/knowledge/reviews?project=one", json=stale, headers=ADMIN).status_code == 409
+    tasks = client.get("/api/knowledge/catalog?project=one", headers=AGENT).json()
+    assert tasks["items"][0]["changed_after_verification"] is True
+    assert tasks["items"][0]["verification"] == "unverified"
 
 
 def test_auth_dependencies_not_replaced_by_router():
