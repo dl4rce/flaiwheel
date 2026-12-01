@@ -3,4 +3,4 @@
 # Use of this software is governed by the Business Source License 1.1. See LICENSE.
 
 """Flaiwheel – Self-improving knowledge base for AI coding agents."""
-__version__ = "3.18.0"
+__version__ = "3.19.0"

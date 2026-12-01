@@ -7,6 +7,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.19.0] — 2026-12-01 — Local knowledge lifecycle
+
+### Added
+
+- Knowledge Health Web panel with exact document inspection, independent lifecycle/verification/review dates, human-admin decisions, proposals and history.
+- Git-backed immutable review events with document-revision and observed-review-head preconditions; stale/concurrent decisions require explicit reconciliation.
+- MCP inspect/propose/history tools without confirmation authority, and explicit historical search with provenance/verification warnings.
+
+### Changed
+
+- Search consults live source/review state before ranking; confirmed-outdated, missing persisted and stale indexed sources are excluded from ordinary results. Legacy existing sources remain unverified until provenance is reindexed and reviewed separately.
+- Normal reindex refreshes raw-file provenance without re-embedding unchanged extracted text. Candidate retrieval expands only when filtering requires it, with a bounded cap.
+- Administrator Basic credentials are required for review decisions even in local mode; MCP bearer/local trust cannot approve. Overdue review dates and AI proposals never automatically invalidate knowledge.
+
 ## [3.18.0] — 2026-12-01 — Local by default, remote by choice
 
 ### Added

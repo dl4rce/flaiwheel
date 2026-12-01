@@ -30,6 +30,7 @@ from .frontmatter import RELATION_KEYS, emit as emit_frontmatter, parse_file
 from .git_validation import validate_git_remote
 from .git_auth import GitProvider
 from .indexer import _iter_docs
+from .knowledge_lifecycle import KnowledgeLifecycle
 from .project import ProjectConfig, ProjectRegistry, ProjectContext
 from .telemetry import TelemetryStore
 
@@ -391,10 +392,48 @@ def create_mcp_server(
             )
         return ctx, ""
 
+    def _search_notice(historical: bool = False) -> str:
+        notice = (
+            "Knowledge results may be unverified or review-due. Relevance is not verification; "
+            "check source lifecycle and revision before relying on claims."
+        )
+        if historical:
+            notice += " HISTORICAL mode includes non-current knowledge; do not treat it as current truth."
+        return notice + "\n\n"
+
+    def _source_labels(result: dict) -> str:
+        state = result.get("source_state", "unknown")
+        verification = result.get("verification", "unverified")
+        # Never transfer a current source's verification to an older indexed chunk.
+        indexed = result.get("document_revision")
+        current = result.get("current_revision")
+        if (state in {"stale", "missing", "virtual", "unreadable", "unknown"}
+                or result.get("current") is not True
+                or (indexed and current and indexed != current)):
+            verification = "unverified"
+        labels = {
+            "source": result.get("source"),
+            "source_state": state,
+            "lifecycle": result.get("lifecycle", "unknown"),
+            "verification": verification,
+            "current": result.get("current", False),
+            "review_due": result.get("review_due", False),
+            "review_due_at": result.get("review_due_at"),
+            "owner": result.get("owner"),
+            "replacement": result.get("replacement"),
+            "document_revision": indexed,
+            "current_revision": current,
+            "reasons": result.get("reasons", []),
+            "proposals": result.get("proposals", []),
+            "conflict": result.get("conflict", False),
+            "warnings": result.get("warnings", []),
+        }
+        return "Source lifecycle: " + json.dumps(labels, ensure_ascii=False, default=str)
+
     # ── Search tools ──────────────────────────────────
 
     @mcp.tool()
-    def search_docs(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None) -> str:
+    def search_docs(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None, historical: bool = False) -> str:
         """Semantic search over the ENTIRE project knowledge base. Read-only, no side effects.
 
         Use this ALWAYS before writing or changing code to retrieve architecture
@@ -407,6 +446,7 @@ def create_mcp_server(
         Args:
             query: What you want to know (natural language, be specific)
             top_k: Number of results (default: 5, increase for broad questions)
+            historical: Include non-current knowledge (default: False)
             project: Target project name (optional, defaults to active project)
 
         Returns:
@@ -419,12 +459,12 @@ def create_mcp_server(
             return err
         _telem(ctx.name, "search_docs")
 
-        results = ctx.indexer.search(query, top_k=top_k)
+        results = ctx.indexer.search(query, top_k=top_k, **({"historical": True} if historical else {}))
         ctx.health.record_search("search_docs", bool(results))
         _record_search_result(ctx.name, "search_docs", bool(results), len(results))
 
         if not results:
-            return (
+            return _search_notice(historical) + (
                 "No relevant documents found. "
                 "Try a different or more specific query."
             ) + _nudge(ctx.name)
@@ -435,12 +475,12 @@ def create_mcp_server(
             output.append(
                 f"**{loc}** > _{r['heading']}_ "
                 f"(Relevance: {r['relevance']}%, Type: {r['type']})\n\n"
-                f"{r['text']}\n\n---"
+                f"{_source_labels(r)}\n\n{r['text']}\n\n---"
             )
-        return "\n".join(output) + _nudge(ctx.name)
+        return _search_notice(historical) + "\n".join(output) + _nudge(ctx.name)
 
     @mcp.tool()
-    def search_bugfixes(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None) -> str:
+    def search_bugfixes(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None, historical: bool = False) -> str:
         """Search only bugfix summaries for similar past problems. Read-only, no side effects.
 
         Prefer this over search_docs() when debugging — it filters to bugfix
@@ -450,6 +490,7 @@ def create_mcp_server(
         Args:
             query: Description of the current problem or error message
             top_k: Number of results (default: 5)
+            historical: Include non-current knowledge (default: False)
             project: Target project name (optional)
 
         Returns:
@@ -462,12 +503,12 @@ def create_mcp_server(
             return err
         _telem(ctx.name, "search_bugfixes")
 
-        results = ctx.indexer.search(query, top_k=top_k, type_filter="bugfix")
+        results = ctx.indexer.search(query, top_k=top_k, type_filter="bugfix", **({"historical": True} if historical else {}))
         ctx.health.record_search("search_bugfixes", bool(results))
         _record_search_result(ctx.name, "search_bugfixes", bool(results), len(results))
 
         if not results:
-            return (
+            return _search_notice(historical) + (
                 "No similar bugfixes found - this might be a new problem. "
                 "Don't forget to call write_bugfix_summary() after fixing!"
             ) + _nudge(ctx.name)
@@ -477,12 +518,12 @@ def create_mcp_server(
             loc = f"{r['source']}:{r['line_start']}-{r['line_end']}" if r.get("line_start") else r["source"]
             output.append(
                 f"### {loc} (Relevance: {r['relevance']}%)\n\n"
-                f"{r['text']}\n\n---"
+                f"{_source_labels(r)}\n\n{r['text']}\n\n---"
             )
-        return "\n".join(output) + _nudge(ctx.name)
+        return _search_notice(historical) + "\n".join(output) + _nudge(ctx.name)
 
     @mcp.tool()
-    def search_by_type(query: str, doc_type: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None) -> str:
+    def search_by_type(query: str, doc_type: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None, historical: bool = False) -> str:
         """Search filtered by a specific document category. Read-only, no side effects.
 
         Use instead of search_docs() when you know the category — it improves
@@ -496,6 +537,7 @@ def create_mcp_server(
                       "bugfix", "best-practice", "setup", "changelog",
                       "test", "readme", "docs"
             top_k: Number of results (default: 5)
+            historical: Include non-current knowledge (default: False)
             project: Target project name (optional)
 
         Returns:
@@ -506,24 +548,24 @@ def create_mcp_server(
             return err
         _telem(ctx.name, "search_by_type")
 
-        results = ctx.indexer.search(query, top_k=top_k, type_filter=doc_type)
+        results = ctx.indexer.search(query, top_k=top_k, type_filter=doc_type, **({"historical": True} if historical else {}))
         ctx.health.record_search("search_by_type", bool(results))
         _record_search_result(ctx.name, "search_by_type", bool(results), len(results))
 
         if not results:
-            return f"No results of type '{doc_type}' found." + _nudge(ctx.name)
+            return _search_notice(historical) + f"No results of type '{doc_type}' found." + _nudge(ctx.name)
 
         output = []
         for r in results:
             loc = f"{r['source']}:{r['line_start']}-{r['line_end']}" if r.get("line_start") else r["source"]
             output.append(
                 f"**{loc}** > _{r['heading']}_ ({r['relevance']}%)\n\n"
-                f"{r['text']}\n\n---"
+                f"{_source_labels(r)}\n\n{r['text']}\n\n---"
             )
-        return "\n".join(output) + _nudge(ctx.name)
+        return _search_notice(historical) + "\n".join(output) + _nudge(ctx.name)
 
     @mcp.tool()
-    def search_tests(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None) -> str:
+    def search_tests(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None, historical: bool = False) -> str:
         """Search test case documents in the knowledge base. Read-only, no side effects.
 
         Call BEFORE write_test_case() to check what is already covered and
@@ -533,6 +575,7 @@ def create_mcp_server(
         Args:
             query: What to search for (e.g. "authentication edge cases")
             top_k: Number of results to return (default: 5)
+            historical: Include non-current knowledge (default: False)
             project: Target project name (optional)
 
         Returns:
@@ -544,12 +587,12 @@ def create_mcp_server(
             return err
         _telem(ctx.name, "search_tests")
 
-        results = ctx.indexer.search(query, top_k=top_k, type_filter="test")
+        results = ctx.indexer.search(query, top_k=top_k, type_filter="test", **({"historical": True} if historical else {}))
         ctx.health.record_search("search_tests", bool(results))
         _record_search_result(ctx.name, "search_tests", bool(results), len(results))
 
         if not results:
-            return "No test cases found. Use write_test_case to document tests." + _nudge(ctx.name)
+            return _search_notice(historical) + "No test cases found. Use write_test_case to document tests." + _nudge(ctx.name)
 
         output = []
         for r in results:
@@ -560,9 +603,91 @@ def create_mcp_server(
             )
             output.append(
                 f"**{loc}** > _{r['heading']}_ ({r['relevance']}%)\n\n"
-                f"{r['text']}\n\n---"
+                f"{_source_labels(r)}\n\n{r['text']}\n\n---"
             )
-        return "\n".join(output) + _nudge(ctx.name)
+        return _search_notice(historical) + "\n".join(output) + _nudge(ctx.name)
+
+    # ── Knowledge review tools (human confirmation is Web-only) ──
+
+    def _knowledge_operation(path, project, mcp_ctx, operation):
+        ctx, err = _ctx(project or None, mcp_ctx)
+        if not ctx:
+            return None, {"error": "Knowledge project unavailable"}
+        try:
+            with ctx.index_lock:
+                catalog = KnowledgeLifecycle(ctx.merged_config.docs_path)
+                result = operation(catalog, path)
+            return ctx, {"project": ctx.name, **result}
+        except FileNotFoundError:
+            return None, {"error": "Knowledge document not found"}
+        except (ValueError, TypeError, UnicodeError, OSError):
+            return None, {"error": "Invalid or unavailable knowledge request"}
+        except Exception:
+            return None, {"error": "Knowledge operation failed"}
+
+    @mcp.tool()
+    def inspect_knowledge(path: str, project: str = "", mcp_ctx: Context = None) -> str:
+        """Inspect exact project-relative Markdown content, revision and review metadata.
+
+        Read-only. Verification applies only to the displayed revision; this tool
+        cannot confirm or invalidate knowledge. Use the authenticated human Web
+        review interface to make a review decision.
+        """
+        _, result = _knowledge_operation(
+            path, project, mcp_ctx,
+            lambda catalog, source: {"document": catalog.read_document(source)},
+        )
+        return json.dumps(result, indent=2, ensure_ascii=False, default=str)
+
+    @mcp.tool()
+    def propose_knowledge_review(
+        path: str, reason: str, evidence: str, project: str = "", mcp_ctx: Context = None,
+    ) -> str:
+        """Append a review proposal with evidence; never verify or invalidate knowledge.
+
+        The immutable proposal persists locally even when Git push fails. Only an
+        authenticated human can confirm a decision in the Web review interface.
+        """
+        ctx, result = _knowledge_operation(
+            path, project, mcp_ctx,
+            lambda catalog, source: {
+                "persisted": True, "event": catalog.propose_review(source, reason, evidence),
+            },
+        )
+        if ctx is not None:
+            # GitWatcher takes index_lock itself. Push only after releasing it.
+            try:
+                push = ctx.watcher.push_pending()
+                status = push.get("status") if isinstance(push, dict) else None
+                if status not in {"ok", "noop", "disabled", "blocked", "failed"}:
+                    status = "failed"
+                files = push.get("files", 0) if isinstance(push, dict) else 0
+                if type(files) is not int or files < 0:
+                    files = 0
+                result["push"] = {
+                    "status": status, "files": files,
+                    "error": "Proposal persisted; Git push did not complete" if status in {"blocked", "failed"} else None,
+                }
+            except Exception:
+                result["push"] = {
+                    "status": "failed", "files": 0,
+                    "error": "Proposal persisted; Git push did not complete",
+                }
+        return json.dumps(result, indent=2, ensure_ascii=False, default=str)
+
+    @mcp.tool()
+    def knowledge_history(path: str, project: str = "", mcp_ctx: Context = None) -> str:
+        """Read immutable review/proposal history for one project-relative document.
+
+        Historical events are observations, not proof of current verified truth.
+        Inspect the current document before relying on an earlier review.
+        """
+        def read_history(catalog, source):
+            document = catalog.inspect_document(source)
+            return {"path": document["path"], **catalog.history(source)}
+
+        _, result = _knowledge_operation(path, project, mcp_ctx, read_history)
+        return json.dumps(result, indent=2, ensure_ascii=False, default=str)
 
     # ── Write helpers ─────────────────────────────────
 
@@ -1955,7 +2080,10 @@ def create_mcp_server(
         recent = sessions[-limit:]
         recent.reverse()
 
-        lines = [f"## Recent Sessions for '{ctx.name}' ({len(recent)} of {len(sessions)} total)\n"]
+        lines = [
+            "NOTICE: Session summaries are historical session observations, not authoritative current verified knowledge. "
+            "Search and inspect current sources before relying on old facts.\n",
+            f"## Recent Sessions for '{ctx.name}' ({len(recent)} of {len(sessions)} total)\n"]
         for i, s in enumerate(recent, 1):
             ts = s.get("timestamp", "unknown")
             lines.append(f"### Session {i} — {ts}")
@@ -2036,10 +2164,11 @@ def create_mcp_server(
             text = r.get("text", "")[:600]
             lines.append(f"### {heading or loc}")
             lines.append(f"*Source: `{loc}` | Type: {doc_type} | Relevance: {relevance}%*\n")
+            lines.append(_source_labels(r))
             lines.append(text)
             lines.append("")
 
-        return "\n".join(lines) + _nudge(ctx.name)
+        return _search_notice() + "\n".join(lines) + _nudge(ctx.name)
 
     mcp.get_telemetry_data = get_telemetry_data
     mcp.get_impact_metrics = get_impact_metrics

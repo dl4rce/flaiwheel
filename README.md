@@ -85,7 +85,25 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
-## 🚀 What’s New in v3.18.0 — Local by default, remote by choice
+## 🚀 What’s New in v3.19.0 — Knowledge you can review
+
+- **Knowledge Health** lists active, superseded and deprecated documents with independent verification and review dates. Inspect the exact text and revision before deciding.
+- **Human-admin review** requires administrator Basic credentials even locally. Agents can propose reviews with evidence, but no MCP tool confirms or invalidates knowledge.
+- **Revision and review-history guards** reject stale decisions. Editing expires verification; it does not reactivate confirmed-outdated guidance. Review expiry and AI proposals do not make a claim false.
+- **Current-source search** excludes confirmed-outdated, missing and stale persisted sources by default. Explicit historical discovery labels older indexed content; reindexing establishes provenance, not truth.
+- **Local audit trail:** immutable review/proposal events live under `.flaiwheel/knowledge-reviews/` in each knowledge checkout and participate in Git synchronization. No cloud account or graph database is required.
+
+### Knowledge review workflow
+
+In the existing Web UI, open **Knowledge Health**, choose a project and inspect a document. **Confirm current**, **Needs review**, and **Mark outdated** require a reason and the displayed document/review-history snapshot. An optional replacement marks outdated content superseded. A `409` means the document or review history changed: inspect again instead of retrying blindly.
+
+The administrator boundary uses the existing configured Basic credentials. It is not proof of biological humanity; keep admin credentials separate from agent configuration. Bearer/local-mode access can read/propose but cannot submit review decisions. Search results show lifecycle, verification, revision and review warnings. Active means eligible, not independently proven correct.
+
+MCP adds `inspect_knowledge`, `propose_knowledge_review` and `knowledge_history`. Search tools accept `historical=true` for labelled historical discovery. Session summaries remain dated observations, not authoritative current infrastructure records. The HTTP API exposes `/api/knowledge`, `/document`, `/history`, `/proposals` and `/reviews` with an explicit project query.
+
+**Upgrading:** preserve `.flaiwheel/knowledge-reviews/` with your knowledge repository and reindex to attach revision metadata to legacy chunks. Legacy existing sources remain unverified; deleted legacy sources are historical-only. Non-Markdown sources remain searchable but do not support Markdown review events. A failed Git push leaves local decisions persisted and reports synchronization failure. Git history/audit is not a tamper-proof signature service; historical search does not replay every prior Git revision.
+
+## What’s New in v3.18.0 — Local by default, remote by choice
 
 - **New installs: press ENTER for local.** Web and MCP use HTTP with Docker host ports published only on `127.0.0.1`.
 - **Remote is explicit:** native HTTPS for both Web and MCP, using a persistent private CA or an operator-supplied full certificate chain and key. No automatic public ACME issuance or Caddy deployment is provided.

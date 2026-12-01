@@ -27,6 +27,7 @@ from .connection import bearer_matches, connection_info, load_token
 from .bootstrap import KnowledgeBootstrap
 from .config import LOCAL_MODELS, RERANKER_MODELS, Config
 from .health import PUSH_FAILURE_THRESHOLD, ZombieMonitor
+from .knowledge_api import create_knowledge_router
 from .git_auth import GitProvider
 from .project import ProjectConfig, ProjectContext, ProjectRegistry, merge_config
 
@@ -77,6 +78,7 @@ class SearchRequest(BaseModel):
     query: str
     top_k: int = 5
     type_filter: Optional[str] = None
+    historical: bool = False
 
 
 class PasswordChange(BaseModel):
@@ -154,6 +156,20 @@ def create_web_app(
                 headers={"WWW-Authenticate": 'Basic realm="Flaiwheel"'},
             )
         return credentials.username
+
+    def require_admin_review(
+        credentials: Optional[HTTPBasicCredentials] = Depends(security),
+    ) -> str:
+        # Human confirmation always requires admin credentials, even on loopback.
+        if credentials is None or not auth.verify(credentials.username, credentials.password):
+            raise HTTPException(
+                status_code=401,
+                detail="Admin credentials required for knowledge review",
+                headers={"WWW-Authenticate": 'Basic realm="Flaiwheel"'},
+            )
+        return credentials.username
+
+    app.include_router(create_knowledge_router(registry, require_admin_review, require_auth))
 
     def _resolve(project: str | None) -> ProjectContext:
         ctx = registry.resolve(project)
@@ -266,8 +282,17 @@ def create_web_app(
     async def web_frontend(_user: str = Depends(require_auth)):
         template_path = Path(__file__).parent / "templates" / "index.html"
         if template_path.exists():
-            return HTMLResponse(template_path.read_text(encoding="utf-8"))
+            panel_path = template_path.parent / "knowledge-panel.html"
+            html = template_path.read_text(encoding="utf-8").replace(
+                "<!-- KNOWLEDGE_PANEL -->", panel_path.read_text(encoding="utf-8")
+            )
+            return HTMLResponse(html)
         return HTMLResponse("<h1>Template not found</h1>", status_code=500)
+
+    @app.get("/knowledge-panel.js")
+    async def knowledge_panel_script(_user: str = Depends(require_auth)):
+        script = Path(__file__).parent / "templates" / "knowledge-panel.js"
+        return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
 
     @app.get("/api/connection")
     async def get_connection(_user: str = Depends(require_auth)):
@@ -614,8 +639,10 @@ def create_web_app(
         _user: str = Depends(require_auth),
     ):
         ctx = _resolve(project)
+        search_options = {"historical": True} if req.historical else {}
         results = ctx.indexer.search(
             query=req.query, top_k=req.top_k, type_filter=req.type_filter,
+            **search_options,
         )
         return {"query": req.query, "count": len(results), "results": results}
 
