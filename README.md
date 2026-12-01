@@ -85,6 +85,20 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
+## 🚀 What’s New in v3.17.0 — GitLab alongside GitHub
+
+**Your knowledge. Your Git host. One Flaiwheel.**
+
+Manage GitHub and GitLab knowledge repositories side by side in the same instance—without migrating existing GitHub projects.
+
+- **GitLab.com and self-managed GitLab**, including nested group namespaces.
+- **Provider-aware onboarding** with `gh` for GitHub and `glab` for GitLab; creates private knowledge repositories and initializes `main`.
+- **Per-project credentials and provider settings** in the Web UI/API and provider selection through MCP setup. Token changes reach the active watcher without a restart.
+- **Repository-scoped authentication** keeps tokens out of newly cloned remote URLs and prevents cross-origin global credential fallback.
+- **Verified beyond mocks:** 550 standard tests, 4 real-GitLab sync tests, and 2 production/installer E2E tests passed. Full-stack tests used separate Flaiwheel/GitLab Docker containers, verified HTTPS, real embeddings, MCP writes, pull/reindex and restart persistence.
+
+**[Read the v3.17.0 release notes →](https://github.com/dl4rce/flaiwheel/releases/tag/v3.17.0)** · [GitHub + GitLab setup](#github-and-gitlab-projects-side-by-side)
+
 ## What’s New in v3.16.0 — Dependency security refresh
 
 - Docker builds apply available Debian security updates, including the native Brotli decoder fix for CVE-2026-111497.
