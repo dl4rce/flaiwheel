@@ -1,0 +1,74 @@
+<section id="knowledge-panel" class="card" aria-labelledby="knowledge-heading">
+    <h2 id="knowledge-heading">Knowledge Health</h2>
+    <p>Lifecycle and revision-bound human review for this project's local Markdown documents. Agent proposals request review; they never confirm knowledge.</p>
+    <div class="form-group">
+        <label for="knowledge-scope">Document scope</label>
+        <select id="knowledge-scope">
+            <option value="current">Current (active, without warnings)</option>
+            <option value="all">All lifecycle statuses</option>
+        </select>
+        <label for="knowledge-filter">Review filter</label>
+        <select id="knowledge-filter">
+            <option value="all">All review states</option>
+            <option value="overdue">Review overdue</option>
+            <option value="needs_review">Needs review</option>
+        </select>
+        <button id="knowledge-refresh" class="btn" type="button">Refresh knowledge</button>
+    </div>
+    <p id="knowledge-status" role="status" aria-live="polite" aria-atomic="true">Select a project to load knowledge.</p>
+    <div class="knowledge-table-wrap" tabindex="0" role="region" aria-label="Knowledge documents, scroll horizontally if needed">
+        <table>
+            <caption>Local knowledge documents</caption>
+            <thead><tr><th scope="col">Document</th><th scope="col">Lifecycle</th><th scope="col">Verification</th><th scope="col">Review due</th><th scope="col">Owner</th></tr></thead>
+            <tbody id="knowledge-documents"></tbody>
+        </table>
+    </div>
+    <section id="knowledge-detail" hidden aria-labelledby="knowledge-document-heading">
+        <h3 id="knowledge-document-heading" tabindex="-1">Selected document</h3>
+        <dl>
+            <dt>Path</dt><dd id="knowledge-path"></dd>
+            <dt>Exact revision (SHA-256)</dt><dd><code id="knowledge-revision"></code></dd>
+            <dt>Lifecycle / verification</dt><dd id="knowledge-state"></dd>
+            <dt>Replacement</dt><dd id="knowledge-replacement-current"></dd>
+            <dt>Owner / review due</dt><dd id="knowledge-owner-current"></dd>
+        </dl>
+        <h4>Reasons and warnings</h4>
+        <ul id="knowledge-reasons"></ul>
+        <h4>Document content (plain text)</h4>
+        <pre id="knowledge-content" tabindex="0" aria-label="Selected document plain text"></pre>
+        <h4>Pending agent proposals — not human confirmation</h4>
+        <ul id="knowledge-proposals"></ul>
+        <h4>Human admin review</h4>
+        <p id="knowledge-review-help">Review the exact revision above before submitting. Admin Basic authentication is required even in local mode, using the browser's native authentication. No credentials or actor identity are collected here. Outdated documents remain excluded from current knowledge until a human confirms them again; editing alone does not clear invalidation.</p>
+        <p>Optional owner and due date apply to this review; leaving them blank clears previous review metadata. A replacement must be an existing local Markdown path.</p>
+        <form id="knowledge-review-form" aria-describedby="knowledge-review-help">
+            <fieldset id="knowledge-review-fields" disabled>
+                <legend>Review this revision</legend>
+                <div class="form-group"><label for="knowledge-reason">Reason (required)</label><textarea id="knowledge-reason" required maxlength="16000" rows="3"></textarea></div>
+                <div class="form-group"><label for="knowledge-replacement">Replacement path (optional, only for Mark outdated)</label><input id="knowledge-replacement" type="text" maxlength="4096" placeholder="architecture/replacement.md"></div>
+                <div class="form-group"><label for="knowledge-owner">Owner (optional)</label><input id="knowledge-owner" type="text" maxlength="1000"></div>
+                <div class="form-group"><label for="knowledge-due">Review due (optional, local date and time)</label><input id="knowledge-due" type="datetime-local"></div>
+                <button class="btn" type="submit" name="decision" value="verify">Confirm current</button>
+                <button class="btn" type="submit" name="decision" value="needs_review">Needs review</button>
+                <button class="btn" type="submit" name="decision" value="outdated">Mark outdated</button>
+            </fieldset>
+        </form>
+        <h4>Review and proposal history</h4>
+        <p>Events distinguish agent proposals from authenticated human decisions. Each event records its reviewed revision.</p>
+        <p id="knowledge-history-status" role="status" aria-live="polite"></p>
+        <ol id="knowledge-history"></ol>
+    </section>
+</section>
+<style>
+    #knowledge-panel .knowledge-table-wrap { overflow-x: auto; }
+    #knowledge-panel table { width: 100%; text-align: left; border-collapse: collapse; }
+    #knowledge-panel th, #knowledge-panel td { padding: .5rem; vertical-align: top; }
+    #knowledge-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32rem; overflow: auto; padding: .75rem; border: 1px solid currentColor; }
+    #knowledge-panel dd, #knowledge-panel li, #knowledge-panel td { overflow-wrap: anywhere; }
+    #knowledge-panel dd { margin: 0 0 .65rem; }
+    #knowledge-panel fieldset { min-width: 0; }
+    #knowledge-panel textarea, #knowledge-panel input, #knowledge-panel select { max-width: 100%; box-sizing: border-box; }
+    #knowledge-panel button { margin: .25rem; white-space: normal; }
+    #knowledge-panel :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    #knowledge-panel [hidden] { display: none; }
+</style>

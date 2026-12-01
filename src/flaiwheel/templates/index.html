@@ -540,8 +540,14 @@
                 </select>
                 <button class="btn btn-primary" onclick="testSearch()">Search</button>
             </div>
+            <label style="display:block; margin-top:12px;">
+                <input type="checkbox" id="search-historical" onchange="updateSearchHistoryWarning()"> Include historical knowledge
+            </label>
+            <p id="search-history-warning" role="status" hidden style="color:var(--warning);">Historical results may be outdated, superseded, or unverified. Do not treat them as current guidance.</p>
             <div id="search-results" style="margin-top:16px;"></div>
         </div>
+
+        <!-- KNOWLEDGE_PANEL -->
 
         <!-- Knowledge Quality -->
         <div class="card" style="margin-bottom: 24px;">
@@ -700,6 +706,14 @@
     let selectedRerankerModel = 'cross-encoder/ms-marco-MiniLM-L-6-v2';
     let currentProject = '';
     let allProjects = [];
+    let knowledgePanelProject = null;
+
+    function refreshKnowledgeProject() {
+        if (window.loadKnowledgePanel && knowledgePanelProject !== currentProject) {
+            knowledgePanelProject = currentProject;
+            window.loadKnowledgePanel();
+        }
+    }
 
     document.addEventListener('DOMContentLoaded', () => {
         loadProjects().then(() => {
@@ -731,11 +745,13 @@
             currentProject = allProjects[0].name;
         }
         if (currentProject) sel.value = currentProject;
+        refreshKnowledgeProject();
         document.getElementById('btn-remove-project').style.display = allProjects.length > 1 ? 'inline-flex' : 'none';
     }
 
     function switchProject() {
         currentProject = document.getElementById('project-selector').value;
+        refreshKnowledgeProject();
         loadConfig();
         loadStats();
         loadHealth();
@@ -846,6 +862,7 @@
     }
 
     async function loadStats() {
+        refreshKnowledgeProject();
         const stats = await api('GET', '/stats' + projectParam());
         if (!stats) return;
 
@@ -1122,6 +1139,10 @@
         loadStats();
     }
 
+    function updateSearchHistoryWarning() {
+        document.getElementById('search-history-warning').hidden = !document.getElementById('search-historical').checked;
+    }
+
     async function testSearch() {
         var query = document.getElementById('search-query').value;
         if (!query) return;
@@ -1129,7 +1150,10 @@
         var container = document.getElementById('search-results');
         container.innerHTML = '<div style="text-align:center; padding:20px;"><span class="spinner"></span> Searching...</div>';
 
-        var data = await api('POST', '/search' + projectParam(), { query: query, top_k: 5, type_filter: typeFilter });
+        var body = { query: query, top_k: 5, type_filter: typeFilter };
+        if (document.getElementById('search-historical').checked) body.historical = true;
+        updateSearchHistoryWarning();
+        var data = await api('POST', '/search' + projectParam(), body);
         if (!data) { container.innerHTML = ''; return; }
 
         if (!data.results || data.results.length === 0) {
@@ -1137,19 +1161,25 @@
             return;
         }
 
-        container.innerHTML = data.results.map(function(r) {
-            return '<div class="search-result">'
-                + '<div class="meta">'
-                + '<span class="source">' + escapeHtml(r.source) + ' &gt; ' + escapeHtml(r.heading) + '</span>'
-                + '<span class="relevance">' + r.relevance + '%</span>'
-                + '</div>'
-                + '<div class="heading">'
-                + '<span class="badge ' + r.type + '">' + r.type + '</span> '
-                + r.char_count + ' chars'
-                + '</div>'
-                + '<div class="text">' + escapeHtml(r.text.substring(0, 500)) + (r.text.length > 500 ? '...' : '') + '</div>'
-                + '</div>';
-        }).join('');
+        container.replaceChildren();
+        data.results.forEach(function(r) {
+            var card = document.createElement('div');
+            card.className = 'search-result';
+            function line(className, text) {
+                var node = document.createElement('div');
+                node.className = className;
+                node.textContent = text;
+                card.appendChild(node);
+            }
+            line('meta', (r.source || '') + ' > ' + (r.heading || '') + ' — ' + r.relevance + '%');
+            line('heading', (r.type || '') + ' — ' + r.char_count + ' chars');
+            if (r.lifecycle || r.verification || (r.warnings || []).length) {
+                line('meta', [r.lifecycle, r.verification, ...(r.warnings || [])].filter(Boolean).join(' • '));
+            }
+            var text = String(r.text || '');
+            line('text', text.substring(0, 500) + (text.length > 500 ? '...' : ''));
+            container.appendChild(card);
+        });
     }
 
     function escapeHtml(text) {
@@ -1460,5 +1490,6 @@
     /* ── Bootstrap / Cleanup ─────────────────── */
 
     </script>
+    <script src="/knowledge-panel.js"></script>
 </body>
 </html>

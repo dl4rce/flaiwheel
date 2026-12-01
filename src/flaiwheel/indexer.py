@@ -425,13 +425,24 @@ class DocsIndexer:
 
     def chunk_markdown(self, text: str, source: str) -> list[dict]:
         strategy = self.config.chunk_strategy
-        if strategy == "heading":
-            return self._chunk_by_heading(text, source)
-        elif strategy == "fixed":
-            return self._chunk_fixed_size(text, source)
+        if strategy == "fixed":
+            chunks = self._chunk_fixed_size(text, source)
         elif strategy == "hybrid":
-            return self._chunk_hybrid(text, source)
-        return self._chunk_by_heading(text, source)
+            chunks = self._chunk_hybrid(text, source)
+        else:
+            chunks = self._chunk_by_heading(text, source)
+        revision = hashlib.sha256(text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")).hexdigest()
+        try:
+            path = self._source_path(source)
+            source_revision = hashlib.sha256(path.read_bytes()).hexdigest()
+            source_present = True
+        except (OSError, ValueError):
+            source_revision, source_present = "", False
+        for chunk in chunks:
+            chunk["metadata"].update(document_revision=revision,
+                                     source_revision=source_revision,
+                                     source_present=source_present)
+        return chunks
 
     def _chunk_by_heading(self, text: str, source: str) -> list[dict]:
         """Split at headings, preserving parent heading context."""
@@ -607,9 +618,11 @@ class DocsIndexer:
             return {"status": "error", "message": f"Path does not exist: {docs_path}"}
 
         existing_ids: set[str] = set()
+        existing_provenance: dict[str, dict] = {}
         try:
-            result = self.collection.get(include=[])
+            result = self.collection.get(include=["metadatas"])
             existing_ids = set(result["ids"])
+            existing_provenance = dict(zip(result["ids"], result.get("metadatas") or []))
         except Exception:
             pass
 
@@ -651,6 +664,15 @@ class DocsIndexer:
                 if old_hashes.get(rel_path) != content_hash:
                     changed_chunks.extend(chunks)
                 else:
+                    provenance_updates = [chunk for chunk in chunks if any(
+                        existing_provenance.get(chunk["id"], {}).get(key) != chunk["metadata"].get(key)
+                        for key in ("document_revision", "source_revision", "source_present")
+                    )]
+                    if provenance_updates:
+                        self.collection.update(
+                            ids=[chunk["id"] for chunk in provenance_updates],
+                            metadatas=[chunk["metadata"] for chunk in provenance_updates],
+                        )
                     skipped += 1
             except Exception as e:
                 diag(f"Warning: Error processing {doc_file}: {e}")
@@ -791,7 +813,7 @@ class DocsIndexer:
         if self._bm25_index is None or not self._bm25_corpus_ids:
             return []
         query_tokens = bm25s.tokenize([query], stopwords="en")
-        fetch_k = min(top_k * 5, len(self._bm25_corpus_ids))
+        fetch_k = min(top_k * 5, len(self._bm25_corpus_ids), 1000)
         results, scores = self._bm25_index.retrieve(query_tokens, k=fetch_k)
         hits: list[dict] = []
         for i in range(results.shape[1]):
@@ -900,22 +922,145 @@ class DocsIndexer:
             raw = hit.get("score", 0)
             hit["bm25_relevance"] = round((raw / max_score) * 100, 1) if raw > 0 else 0.0
 
+    def _source_path(self, source: str) -> Path:
+        """Resolve public project content without following source symlinks."""
+        root = Path(self.config.docs_path).resolve()
+        relative = Path(source)
+        if (not source or relative.is_absolute() or ".." in relative.parts
+                or any(part.startswith(".") for part in relative.parts)):
+            raise ValueError("Invalid or protected source path")
+        path = root
+        for part in relative.parts:
+            path = path / part
+            if path.is_symlink():
+                raise ValueError("Symlink source path")
+            if path.is_dir() and (path / ".git").exists():
+                raise ValueError("Nested project source path")
+        if not path.resolve().is_relative_to(root):
+            raise ValueError("Source escapes project")
+        return path
+
+    def _search_lifecycle(self, meta: dict, memo: dict, historical: bool) -> tuple[bool, dict]:
+        """Resolve live state once per source; never verify an unknown indexed revision.
+
+        index_single supports virtual content before a file is saved. Such chunks
+        remain searchable, explicitly unverified, until a real source appears.
+        Legacy chunks likewise require reindexing before verification is trusted.
+        """
+        source = meta.get("source", "")
+        if source not in memo:
+            try:
+                self._source_path(source)
+            except (OSError, ValueError):
+                memo[source] = None
+        if source in memo and memo[source] is None:
+            return False, {}
+        if source not in memo:
+            state = dict(lifecycle="active", verification="unverified", revision=None,
+                         replacement=None, owner=None, review_due_at=None,
+                         review_due=False, reasons=[], proposals=[], conflict=False,
+                         warnings=[], source_state="virtual")
+            try:
+                root = Path(self.config.docs_path).resolve()
+                path = self._source_path(source)
+                raw = path.read_bytes()
+                state["source_state"] = "present"
+                state["source_revision"] = hashlib.sha256(raw).hexdigest()
+                if path.suffix.lower() == ".md":
+                    from .knowledge_lifecycle import KnowledgeLifecycle
+                    state.update(KnowledgeLifecycle(root).inspect_document(source))
+                else:
+                    state["warnings"] = ["Lifecycle reviews are available for Markdown sources only"]
+            except FileNotFoundError:
+                state["source_state"] = "missing"
+            except (OSError, ValueError, UnicodeError) as exc:
+                state.update(source_state="unreadable", verification="needs_review",
+                             warnings=[f"Cannot inspect source lifecycle: {exc}"])
+            memo[source] = state
+        state = memo[source]
+        result = {key: state[key] for key in (
+            "lifecycle", "verification", "replacement", "owner", "review_due_at",
+            "review_due", "reasons", "proposals", "conflict", "warnings")}
+        result["warnings"] = list(result["warnings"])
+        result["document_revision"] = meta.get("document_revision")
+        result["current_revision"] = state.get("revision")
+        result["source_state"] = state["source_state"]
+        legacy = not meta.get("document_revision")
+        virtual = meta.get("source_present") is False and state["source_state"] == "missing"
+        stale = False
+        if state["source_state"] == "present" and not legacy:
+            if state.get("revision"):
+                stale = state["revision"] != meta["document_revision"]
+            else:
+                stale = state.get("source_revision") != meta.get("source_revision")
+        if legacy:
+            result["verification"] = "unverified"
+            result["warnings"].append("Legacy indexed revision unknown; reindex to establish provenance")
+        if virtual:
+            result.update(source_state="virtual", verification="unverified")
+            result["warnings"].append("Virtual index_single content has no persisted source")
+        if stale:
+            result.update(source_state="stale", verification="unverified")
+            result["warnings"].append("Indexed revision differs from source; reindex required")
+        missing = state["source_state"] == "missing" and not virtual
+        if missing:
+            result["verification"] = "unverified"
+            result["warnings"].append("Previously indexed source is missing")
+        # Legacy/virtual warnings describe provenance, not corrupt review history.
+        current = (not stale and not missing and state["source_state"] != "unreadable"
+                   and result["lifecycle"] == "active" and not state["warnings"])
+        if state["source_state"] == "present" and not state.get("revision"):
+            current = not stale  # Non-Markdown sources have no review overlay.
+        # Eligibility is not proof of freshness: unknown legacy/virtual revisions
+        # remain discoverable for compatibility, but are never labelled current.
+        result["current"] = current and not legacy and not virtual
+        return historical or current, result
+
     def search(
         self, query: str, top_k: int = 5, type_filter: Optional[str] = None,
+        *, historical: bool = False,
     ) -> list[dict]:
+        """Search current knowledge, or explicitly labelled historical revisions."""
+        if top_k <= 0:
+            return []
         use_reranker = self.config.reranker_enabled
-        fetch_k = top_k * 5 if use_reranker else top_k
+        count = self.collection.count()
+        target = top_k * 4 if use_reranker else top_k
+        maximum = min(count, 1000)
+        fetch_k = min(maximum, max(20, top_k * 5))
+        if not fetch_k:
+            return []
+        memo = {}
 
-        vector_hits = self._vector_search(query, fetch_k, type_filter)
+        def eligible(hits):
+            out = []
+            for hit in hits:
+                if type_filter and hit["metadata"].get("type") != type_filter:
+                    continue
+                include, state = self._search_lifecycle(hit["metadata"], memo, historical)
+                if include:
+                    hit["lifecycle_metadata"] = state
+                    out.append(hit)
+            return out
 
-        if self.config.hybrid_search and self._bm25_index is not None and self._bm25_corpus_ids:
-            bm25_hits = self._bm25_search(query, fetch_k, type_filter)
-            self._normalize_bm25_relevance(bm25_hits)
-            rerank_pool = top_k * 4 if use_reranker else top_k
-            merged = self._rrf_fuse(vector_hits, bm25_hits, rerank_pool)
-        else:
-            self._normalize_bm25_relevance([])
-            merged = vector_hits
+        hybrid = self.config.hybrid_search and self._bm25_index is not None and self._bm25_corpus_ids
+        while True:
+            vector_hits = eligible(self._vector_search(query, fetch_k, type_filter))
+            if hybrid:
+                bm25_hits = eligible(self._bm25_search(query, fetch_k, type_filter))
+                self._normalize_bm25_relevance(bm25_hits)
+                merged = self._rrf_fuse(vector_hits, bm25_hits, target)
+            else:
+                merged = vector_hits
+            if len(merged) >= target or fetch_k >= maximum:
+                break
+            fetch_k = min(maximum, fetch_k * 2)
+        if fetch_k == maximum and maximum < count and len(merged) < target:
+            diag("Warning: lifecycle search candidate retrieval capped at 1000 chunks")
+            for hit in merged:
+                hit["lifecycle_metadata"]["warnings"].append(
+                    "Candidate retrieval capped at 1000 chunks; results may be incomplete"
+                )
 
         if use_reranker and len(merged) > 1:
             merged = self._rerank(query, merged, top_k)
@@ -953,6 +1098,7 @@ class DocsIndexer:
                 "line_end": meta.get("line_end", 0),
                 "distance": dist,
                 "relevance": relevance,
+                **hit["lifecycle_metadata"],
             })
         return out
 
