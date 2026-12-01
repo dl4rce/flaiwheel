@@ -7,6 +7,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.18.0] — 2026-12-01 — Local by default, remote by choice
+
+### Added
+
+- Explicit connection profiles: new installer ENTER selects local HTTP with both Docker host publications restricted to `127.0.0.1`; remote requires explicit selection and client setup.
+- Remote native TLS for both Web and MCP, with a persistent private CA or an operator-supplied full chain/key. No automatic public ACME issuance or Caddy deployment.
+- Shared persisted owner-only bearer authentication for every remote MCP route and Web UI/API routes; Web also accepts administrator Basic authentication, without loopback/forwarded-header bypass. Public remote `/health` exposes only status, version and zombie count; detailed `/api/health` remains authenticated.
+- Authenticated Connection guide metadata and public CA download with SHA-256 fingerprint, endpoint URLs and unverified client-readiness status. Private keys and bearer values are not exposed.
+- Remote post-commit hook bearer-file and optional CA-file configuration, using verified HTTPS and curl configuration on stdin rather than putting the bearer in process arguments. Installer-exported bearer copies remain outside the project with owner-only permissions.
+
+### Compatibility and migration
+
+- Raw runtime configurations without `MCP_CONNECTION_MODE` remain `legacy`. Installer updates preserve existing profiles, host bindings, settings, persistent volumes and certificate mounts; they do not automatically secure an old LAN HTTP deployment.
+- Remote requires HTTPS external Web/MCP URLs, SSE, native TLS and required bearer auth; invalid TLS fails closed and an installer TLS downgrade is rejected.
+- Migrating profile requires explicit deployment recreation while preserving `/data` and `/docs`, not a Web UI toggle. Remote Web changes from HTTP to HTTPS on the same existing port `8080`; update bookmarks, clients and API callers.
+- Each remote client requires secure bearer delivery, verified CA trust (when privately issued), and an authenticated MCP handshake. Generated configuration alone is not a readiness claim.
+
+> Older entries below are historical release behavior, including previous HTTP defaults and MCP-only TLS guidance; use the current README connection guide for new deployments.
+
 ## [3.17.0] — 2026-12-01 — GitLab alongside GitHub
 
 ### Added

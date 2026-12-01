@@ -29,7 +29,7 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
 fi
 
 # ── Version (keep in sync with src/flaiwheel/__init__.py) ───────────────────
-_FW_VERSION="3.17.0"
+_FW_VERSION="3.18.0"
 # raw.githubusercontent.com can serve a stale `install.sh` on branch `main` while
 # other files (e.g. pyproject.toml) update sooner. Resolve the canonical release
 # version from main so Docker rebuild / "already running" checks match PyPI + tags.
@@ -871,8 +871,8 @@ FLAIWHEEL_REPO="https://github.com/dl4rce/flaiwheel.git"
 # (and optionally the bind addresses) instead of fighting over the default.
 WEB_PORT="${FLAIWHEEL_WEB_PORT:-8080}"
 SSE_PORT="${FLAIWHEEL_SSE_PORT:-8081}"
-WEB_BIND="${FLAIWHEEL_WEB_BIND:-0.0.0.0}"
-SSE_BIND="${FLAIWHEEL_SSE_BIND:-0.0.0.0}"
+WEB_BIND="${FLAIWHEEL_WEB_BIND:-127.0.0.1}"
+SSE_BIND="${FLAIWHEEL_SSE_BIND:-127.0.0.1}"
 
 # ── Destructive host-wide Docker cleanup — default OFF ──────────────────────
 # `docker builder/image prune -af`, `docker container prune -f` and especially
@@ -882,10 +882,9 @@ SSE_BIND="${FLAIWHEEL_SSE_BIND:-0.0.0.0}"
 AGGRESSIVE_CLEANUP="${FLAIWHEEL_AGGRESSIVE_CLEANUP:-0}"
 
 # ── Automatic TLS for the MCP SSE endpoint — default OFF ────────────────────
-# On a new install, unset and 0 both mean plain HTTP. During an update, an
-# *unset* value preserves the running container's mode; an explicit 0 disables
-# TLS and an explicit 1 enables it. This distinction gives an operator a direct
-# recovery path back to http:// without dropping any other MCP_* setting.
+# New local installs use HTTP; explicit new remote installs require TLS.
+# Updates preserve deployed transport. Legacy deployments may opt in/out via
+# this switch; remote profiles reject downgrades before recreation.
 TLS_AUTO_EXPLICIT=false
 if [ "${FLAIWHEEL_TLS_AUTO+x}" = "x" ]; then
     TLS_AUTO_EXPLICIT=true
@@ -1140,13 +1139,13 @@ if [ "$FAST_PATH" = false ]; then
     # here would flag that front-end as a conflict and refuse to upgrade a
     # perfectly healthy deployment, which is not a safe update, just a stuck one.
     if [ -n "$EXISTING_CONTAINER" ]; then
-        if [ -z "${FLAIWHEEL_WEB_PORT:-}" ]; then
+        if [ -z "${FLAIWHEEL_WEB_BIND:-}" ]; then
             _ob=$(_old_binding "$EXISTING_CONTAINER" "8080/tcp")
-            if [ -n "$_ob" ]; then WEB_BIND="${_ob%% *}"; WEB_PORT="${_ob##* }"; fi
+            if [ -n "$_ob" ]; then WEB_BIND="${_ob%% *}"; WEB_PORT="${FLAIWHEEL_WEB_PORT:-${_ob##* }}"; fi
         fi
-        if [ -z "${FLAIWHEEL_SSE_PORT:-}" ]; then
+        if [ -z "${FLAIWHEEL_SSE_BIND:-}" ]; then
             _ob=$(_old_binding "$EXISTING_CONTAINER" "8081/tcp")
-            if [ -n "$_ob" ]; then SSE_BIND="${_ob%% *}"; SSE_PORT="${_ob##* }"; fi
+            if [ -n "$_ob" ]; then SSE_BIND="${_ob%% *}"; SSE_PORT="${FLAIWHEEL_SSE_PORT:-${_ob##* }}"; fi
         fi
         info "Existing bindings: Web UI ${WEB_BIND}:${WEB_PORT}, MCP SSE ${SSE_BIND}:${SSE_PORT}"
     fi
@@ -1228,6 +1227,89 @@ if [ "$FAST_PATH" = false ]; then
     fi
 fi
 
+# Connection selection is only for NEW deployments. Updates retain all MCP_*
+# settings and host bindings, including legacy HTTP and optional authentication.
+CONNECTION_MODE="legacy"
+CONNECTION_ENV=()
+CONNECTION_MOUNTS=()
+EXTERNAL_MCP_URL=""
+EXTERNAL_WEB_URL=""
+_profile_existing="${EXISTING_CONTAINER:-${RUNNING_FW:-}}"
+if [ -n "$_profile_existing" ]; then
+    if [ "$FAST_PATH" = true ]; then
+        _ob=$(_old_binding "$_profile_existing" "8080/tcp")
+        if [ -n "$_ob" ]; then WEB_BIND="${_ob%% *}"; WEB_PORT="${_ob##* }"; fi
+        _ob=$(_old_binding "$_profile_existing" "8081/tcp")
+        if [ -n "$_ob" ]; then SSE_BIND="${_ob%% *}"; SSE_PORT="${_ob##* }"; fi
+    fi
+    _profile_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$_profile_existing")
+    CONNECTION_MODE=$(printf '%s\n' "$_profile_env" | sed -n 's/^MCP_CONNECTION_MODE=//p')
+    CONNECTION_MODE="${CONNECTION_MODE:-legacy}"
+    EXTERNAL_MCP_URL=$(printf '%s\n' "$_profile_env" | sed -n 's/^MCP_EXTERNAL_MCP_URL=//p')
+    EXTERNAL_WEB_URL=$(printf '%s\n' "$_profile_env" | sed -n 's/^MCP_EXTERNAL_WEB_URL=//p')
+    # Explicit certificates may live on a host bind mount; preserve those too.
+    while IFS= read -r _mount; do
+        [ -z "$_mount" ] || CONNECTION_MOUNTS+=(-v "$_mount")
+    done < <(docker inspect --format '{{range .Mounts}}{{if and (or (eq .Type "bind") (eq .Type "volume")) (ne .Destination "/data") (ne .Destination "/docs")}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}:{{.Destination}}{{if not .RW}}:ro{{end}}{{println}}{{end}}{{end}}' "$_profile_existing")
+    _data_bind=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination "/data")}}{{.Source}}{{end}}{{end}}' "$_profile_existing")
+    _docs_bind=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination "/docs")}}{{.Source}}{{end}}{{end}}' "$_profile_existing")
+    [ -z "$_data_bind" ] || VOLUME_NAME="$_data_bind"
+    [ -z "$_docs_bind" ] || DOCS_VOLUME_NAME="$_docs_bind"
+    if [ "$TLS_AUTO_EXPLICIT" = false ]; then
+        _profile_auto=$(printf '%s\n' "$_profile_env" | sed -n 's/^MCP_SSE_TLS_AUTO=//p')
+        case "${_profile_auto,,}" in 1|true|yes|on) TLS_AUTO=1 ;; *) TLS_AUTO=0 ;; esac
+    fi
+    _profile_cert=$(printf '%s\n' "$_profile_env" | sed -n 's/^MCP_SSE_TLS_CERTFILE=//p')
+    if [ -n "$_profile_cert" ]; then _SSE_SCHEME=https; fi
+    if [ "$CONNECTION_MODE" = "remote" ] && [ "$TLS_AUTO_EXPLICIT" = true ] && [ "$TLS_AUTO" = 0 ]; then
+        die "Refusing TLS downgrade of remote profile. Existing deployment unchanged."
+    fi
+    [ "$CONNECTION_MODE" != legacy ] || warn "Legacy profile preserved. Review exposure/authentication in the Web connection guide."
+else
+    CONNECTION_MODE="${FLAIWHEEL_CONNECTION_MODE:-}"
+    if [ -z "$CONNECTION_MODE" ]; then
+        read -r -p "  Connection profile [local/remote] (ENTER = local): " CONNECTION_MODE </dev/tty || true
+        CONNECTION_MODE="${CONNECTION_MODE:-local}"
+    fi
+    case "$CONNECTION_MODE" in
+        local)
+            # Docker peers are gateway addresses; loopback host publication is
+            # the security boundary, not the container's internal bind/peer IP.
+            [ "$WEB_BIND" = 127.0.0.1 ] && [ "$SSE_BIND" = 127.0.0.1 ] || die "Local profile requires 127.0.0.1 host bindings. Select remote explicitly."
+            [ "$TLS_AUTO" = 0 ] && [ -z "${MCP_SSE_TLS_CERTFILE:-}${MCP_SSE_TLS_KEYFILE:-}${MCP_SSE_TLS_AUTO:-}" ] || die "Select remote for managed HTTPS, or retain an existing legacy deployment."
+            EXTERNAL_WEB_URL="http://127.0.0.1:${WEB_PORT}"
+            EXTERNAL_MCP_URL="http://127.0.0.1:${SSE_PORT}/sse"
+            ;;
+        remote)
+            REMOTE_HOST="${FLAIWHEEL_REMOTE_HOST:-}"
+            [ -n "$REMOTE_HOST" ] || read -r -p "  Remote DNS name or IPv4 address (no scheme/port): " REMOTE_HOST </dev/tty
+            [[ "$REMOTE_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || die "Enter a DNS name or IPv4 address."
+            REMOTE_TLS="${FLAIWHEEL_REMOTE_TLS:-}"
+            [ -n "$REMOTE_TLS" ] || read -r -p "  TLS [private-ca/certificate] (ENTER = private-ca): " REMOTE_TLS </dev/tty
+            case "${REMOTE_TLS:-private-ca}" in
+                private-ca) TLS_AUTO=1 ;;
+                certificate)
+                    TLS_AUTO=0
+                    TLS_SOURCE="${FLAIWHEEL_TLS_SOURCE:-}"
+                    [ -n "$TLS_SOURCE" ] || read -r -p "  Absolute directory containing server.crt and server.key (trusted HTTPS certificate): " TLS_SOURCE </dev/tty
+                    [[ "$TLS_SOURCE" = /* ]] && [ -f "$TLS_SOURCE/server.crt" ] && [ -f "$TLS_SOURCE/server.key" ] || die "Certificate directory must contain server.crt and server.key."
+                    CONNECTION_MOUNTS+=(-v "${TLS_SOURCE}:/run/flaiwheel-tls:ro")
+                    CONNECTION_ENV+=(-e MCP_SSE_TLS_CERTFILE=/run/flaiwheel-tls/server.crt -e MCP_SSE_TLS_KEYFILE=/run/flaiwheel-tls/server.key)
+                    ;;
+                *) die "TLS must be private-ca or certificate" ;;
+            esac
+            WEB_BIND="${FLAIWHEEL_WEB_BIND:-0.0.0.0}"
+            SSE_BIND="${FLAIWHEEL_SSE_BIND:-0.0.0.0}"
+            EXTERNAL_WEB_URL="https://${REMOTE_HOST}:${WEB_PORT}"
+            EXTERNAL_MCP_URL="https://${REMOTE_HOST}:${SSE_PORT}/sse"
+            CONNECTION_ENV+=(-e MCP_SSE_ALLOWED_HOSTS="$REMOTE_HOST" -e MCP_MCP_AUTH_REQUIRED=true)
+            warn "Remote requires client CA trust and bearer setup. Neither is automatically ready. Both listeners use native HTTPS."
+            ;;
+        *) die "Connection profile must be local or remote" ;;
+    esac
+    CONNECTION_ENV+=(-e MCP_CONNECTION_MODE="$CONNECTION_MODE" -e MCP_EXTERNAL_WEB_URL="$EXTERNAL_WEB_URL" -e MCP_EXTERNAL_MCP_URL="$EXTERNAL_MCP_URL")
+fi
+
 # ══════════════════════════════════════════════════════
 #  Host-side URL for the container's Web UI
 #  (honours loopback binds and remapped ports)
@@ -1257,9 +1339,9 @@ fi
 # The MCP endpoint speaks HTTPS once TLS is configured — either with the
 # operator's own certificate or one Flaiwheel issued itself. Reporting
 # http:// for a TLS endpoint sends people to a URL that fails differently
-# from the one they should be using. The Web UI is NOT covered by either
-# mode, so its scheme is deliberately left alone.
-if [ "$TLS_AUTO" = "1" ] || [ -n "${MCP_SSE_TLS_CERTFILE:-}" ]; then
+# from the one they should be using. Remote profiles also protect the native
+# Web listener with the same TLS certificate.
+if [ "$TLS_AUTO" = "1" ] || [ -n "${MCP_SSE_TLS_CERTFILE:-}${_profile_cert:-}" ]; then
     _SSE_SCHEME="https"
 else
     _SSE_SCHEME="http"
@@ -1275,11 +1357,26 @@ SSE_CA_PATH="/data/tls/ca.pem"
 # http://localhost:8081/sse, so enabling TLS produced configs that could not
 # connect while still reporting "MCP registered".
 #
-# Loopback is used because these configs are for agents on THIS host, and
-# loopback is always accepted by both the certificate SANs and the transport
-# guard. A client on another machine needs the LAN/DNS name and the CA copied
-# to it — stated in the summary rather than guessed at here.
-CLIENT_SSE_URL="${_SSE_SCHEME}://localhost:8081/sse"
+# Explicit profiles use their canonical external URL. Legacy profiles use
+# loopback with the actual host port (and preserve their original TLS scheme).
+CLIENT_SSE_URL="${EXTERNAL_MCP_URL:-${_SSE_SCHEME}://127.0.0.1:${SSE_PORT}/sse}"
+if [ -n "$EXTERNAL_WEB_URL" ]; then
+    WEB_URL="$EXTERNAL_WEB_URL"
+    HOST_WEB_URL="$EXTERNAL_WEB_URL"
+fi
+if [ "$CONNECTION_MODE" = remote ]; then
+    WEB_URL_LOCAL=""
+    SSE_URL="$CLIENT_SSE_URL"
+    SSE_URL_LOCAL=""
+fi
+# Curl verifies TLS using the public CA copied from the owned container.
+_fw_curl() {
+    if [ "$CONNECTION_MODE" = remote ] && [ "$TLS_AUTO" = 1 ]; then
+        curl --cacert "$CLIENT_CA_PATH" "$@"
+    else
+        curl "$@"
+    fi
+}
 # The CA inside the container lives in a Docker volume, which is not a path a
 # client process can open, so it is exported to a host path first.
 CLIENT_CA_PATH="${FLAIWHEEL_CLIENT_CA_PATH:-${HOME:-/root}/.flaiwheel/ca.pem}"
@@ -1289,15 +1386,27 @@ CLIENT_CA_PATH="${FLAIWHEEL_CLIENT_CA_PATH:-${HOME:-/root}/.flaiwheel/ca.pem}"
 # trust store; an `env` object here does not make Electron trust a private CA.
 # NODE_EXTRA_CA_CERTS is used only for stdio adapters such as mcp-remote.
 _client_entry_json() {
-    printf '{"type": "sse", "url": "%s"}' "$CLIENT_SSE_URL"
+    local secret_ref='${env:FLAIWHEEL_MCP_TOKEN}'
+    [ "${1:-}" != claude ] || secret_ref='${FLAIWHEEL_MCP_TOKEN}'
+    if [ "$CONNECTION_MODE" = remote ]; then
+        printf '{"type":"sse","url":"%s","headers":{"Authorization":"Bearer %s"}}' "$CLIENT_SSE_URL" "$secret_ref"
+    else
+        printf '{"type": "sse", "url": "%s"}' "$CLIENT_SSE_URL"
+    fi
 }
 
 # The same entry, pretty-printed with $1 as the indent, for heredoc-written
 # configs (which cannot call json.dump).
 _client_entry_body() {
     local indent="$1"
+    local secret_ref='${env:FLAIWHEEL_MCP_TOKEN}'
+    [ "${2:-}" != claude ] || secret_ref='${FLAIWHEEL_MCP_TOKEN}'
     printf '%s"type": "sse",\n' "$indent"
-    printf '%s"url": "%s"\n' "$indent" "$CLIENT_SSE_URL"
+    printf '%s"url": "%s"' "$indent" "$CLIENT_SSE_URL"
+    if [ "$CONNECTION_MODE" = remote ]; then
+        printf ',\n%s"headers": {"Authorization": "Bearer %s"}' "$indent" "$secret_ref"
+    fi
+    printf '\n'
 }
 
 # Copy the CA out of the container so client processes on this host can read
@@ -1307,7 +1416,7 @@ _export_client_ca() {
     [ "$TLS_AUTO" = "1" ] || return 0
     mkdir -p "$(dirname "$CLIENT_CA_PATH")" 2>/dev/null || true
     local attempt=0
-    while [ "$attempt" -lt 15 ]; do
+    while [ "$attempt" -lt 150 ]; do
         if docker cp "${CONTAINER_NAME}:/data/tls/ca.pem" "$CLIENT_CA_PATH" >/dev/null 2>&1; then
             chmod 644 "$CLIENT_CA_PATH" 2>/dev/null || true
             ok "Exported the Flaiwheel CA to ${CLIENT_CA_PATH}"
@@ -1535,7 +1644,7 @@ if [ "$FAST_PATH" = true ]; then
     MULTI_PROJECT_REGISTERED=false
     if [ -n "$REG_PASS" ]; then
         # Check first — avoid noisy 409 conflict errors in the output
-        _EXISTING=$(curl -sf -u "admin:${REG_PASS}" \
+        _EXISTING=$(_fw_curl -sf -u "admin:${REG_PASS}" \
             ${HOST_WEB_URL}/api/projects 2>/dev/null || true)
         if echo "$_EXISTING" | python3 -c \
             "import sys,json; ps=json.load(sys.stdin).get('projects',[]); exit(0 if any(p['name']=='${PROJECT}' for p in ps) else 1)" \
@@ -1543,7 +1652,7 @@ if [ "$FAST_PATH" = true ]; then
             ok "Project '${PROJECT}' already registered with running Flaiwheel (${RUNNING_FW})"
             MULTI_PROJECT_REGISTERED=true
         else
-            REG_RESULT=$(curl -sf -X POST -u "admin:${REG_PASS}" \
+            REG_RESULT=$(_fw_curl -sf -X POST -u "admin:${REG_PASS}" \
                 -H "Content-Type: application/json" \
                 -d "{\"name\": \"${PROJECT}\", \"git_repo_url\": \"${KNOWLEDGE_REPO_URL}\", \"git_branch\": \"main\", \"git_token\": \"${GIT_TOKEN}\", \"git_provider\": \"${GIT_PROVIDER}\", \"git_username\": \"${GIT_USERNAME}\", \"git_auto_push\": true}" \
                 ${HOST_WEB_URL}/api/projects 2>/dev/null || true)
@@ -1566,7 +1675,7 @@ if [ "$FAST_PATH" = true ]; then
     if [ -n "$ADMIN_PASS" ]; then
         ok "Flaiwheel is ready"
         info "Indexing Flaiwheel reference docs..."
-        curl -sf -X POST -u "admin:${ADMIN_PASS}" ${HOST_WEB_URL}/api/index-flaiwheel-docs &>/dev/null || true
+        _fw_curl -sf -X POST -u "admin:${ADMIN_PASS}" ${HOST_WEB_URL}/api/index-flaiwheel-docs &>/dev/null || true
         ok "Flaiwheel docs indexed"
     fi
 
@@ -1734,6 +1843,8 @@ else
             -e MCP_EMBEDDING_MODEL="${EMBEDDING_MODEL:-all-MiniLM-L12-v2}" \
             $carried_env \
             $extra_env \
+            "${CONNECTION_ENV[@]}" \
+            "${CONNECTION_MOUNTS[@]}" \
             -v "${VOLUME_NAME}:/data" \
             -v "${DOCS_VOLUME_NAME}:/docs" \
             --restart unless-stopped \
@@ -1792,9 +1903,13 @@ else
     # On first install the embedding model is downloaded at startup (~60-120s).
     # We poll for up to 5 minutes so fresh installs don't time out.
     info "Waiting for Flaiwheel to be ready (first start downloads the embedding model)..."
+    _export_client_ca
     HEALTHY=false
     for i in $(seq 1 150); do   # 150 × 2s = 300s = 5 min
-        if curl -sf ${HOST_WEB_URL}/health &>/dev/null; then
+        if [ "$TLS_AUTO" = 1 ] && [ ! -f "$CLIENT_CA_PATH" ]; then
+            docker cp "${CONTAINER_NAME}:/data/tls/ca.pem" "$CLIENT_CA_PATH" >/dev/null 2>&1 || true
+        fi
+        if _fw_curl -sf ${HOST_WEB_URL}/health &>/dev/null; then
             HEALTHY=true
             break
         fi
@@ -1845,14 +1960,14 @@ else
             # project may be missing from projects.json. Re-register it now so
             # the installer always leaves the container in a consistent state.
             info "Ensuring project '${PROJECT}' is registered..."
-            _PROJ_CHECK=$(curl -sf -u "admin:${ADMIN_PASS}" \
+            _PROJ_CHECK=$(_fw_curl -sf -u "admin:${ADMIN_PASS}" \
                 ${HOST_WEB_URL}/api/projects 2>/dev/null || true)
             if echo "$_PROJ_CHECK" | python3 -c \
                 "import sys,json; ps=json.load(sys.stdin).get('projects',[]); exit(0 if any(p['name']=='${PROJECT}' for p in ps) else 1)" \
                 2>/dev/null; then
                 ok "Project '${PROJECT}' already registered"
             else
-                _REG=$(curl -sf -X POST -u "admin:${ADMIN_PASS}" \
+                _REG=$(_fw_curl -sf -X POST -u "admin:${ADMIN_PASS}" \
                     -H "Content-Type: application/json" \
                     -d "{\"name\": \"${PROJECT}\", \"git_repo_url\": \"${KNOWLEDGE_REPO_URL}\", \"git_branch\": \"main\", \"git_token\": \"${GIT_TOKEN}\", \"git_provider\": \"${GIT_PROVIDER}\", \"git_username\": \"${GIT_USERNAME}\", \"git_auto_push\": true}" \
                     ${HOST_WEB_URL}/api/projects 2>/dev/null || true)
@@ -1864,7 +1979,7 @@ else
             fi
 
             info "Indexing Flaiwheel reference docs..."
-            if curl -sf -X POST -u "admin:${ADMIN_PASS}" ${HOST_WEB_URL}/api/index-flaiwheel-docs &>/dev/null; then
+            if _fw_curl -sf -X POST -u "admin:${ADMIN_PASS}" ${HOST_WEB_URL}/api/index-flaiwheel-docs &>/dev/null; then
                 ok "Flaiwheel docs indexed"
             else
                 warn "Index request failed (docs may still be syncing)"
@@ -2325,7 +2440,7 @@ if [ -f "$MCP_JSON_ROOT" ]; then
 import json, sys
 with open('$MCP_JSON_ROOT', encoding='utf-8') as f:
     cfg = json.load(f)
-cfg.setdefault('mcpServers', {})['flaiwheel'] = json.loads('''$(_client_entry_json)''')
+cfg.setdefault('mcpServers', {})['flaiwheel'] = json.loads('''$(_client_entry_json claude)''')
 with open('$MCP_JSON_ROOT', 'w', encoding='utf-8') as f:
     json.dump(cfg, f, indent=2)
     f.write('\n')
@@ -2336,7 +2451,7 @@ else
 {
   "mcpServers": {
     "flaiwheel": {
-$(_client_entry_body "      ")
+$(_client_entry_body "      " claude)
     }
   }
 }
@@ -2409,7 +2524,7 @@ if [ -f "$CLAUDE_DESKTOP_CONFIG" ]; then
     info "Claude Desktop detected — adding Flaiwheel to claude_desktop_config.json..."
     # Claude Desktop only supports stdio servers — use mcp-proxy as a stdio→SSE bridge.
     # Requires npx (Node.js). If npx is not available, skip and print instructions.
-    if command -v npx >/dev/null 2>&1; then
+    if [ "$CONNECTION_MODE" != remote ] && command -v npx >/dev/null 2>&1; then
         RESULT=$(python3 -c "
 import json
 path = '$CLAUDE_DESKTOP_CONFIG'
@@ -2447,7 +2562,7 @@ fi
 # Auto-register with Claude Code CLI if available
 CLAUDE_MCP_REGISTERED=false
 CLAUDE_CLI_MISSING=false
-if command -v claude >/dev/null 2>&1; then
+if [ "$CONNECTION_MODE" != remote ] && command -v claude >/dev/null 2>&1; then
     info "Claude Code CLI detected — registering Flaiwheel MCP automatically..."
     # With set -e, a non-zero exit inside $(...) aborts this phase before we can
     # branch on stderr — use if-cmd so errexit ignores the failed substitution.
@@ -2520,6 +2635,22 @@ $(_client_entry_body "      ")
 VSCODEEOF
     ok "Created .vscode/mcp.json (VS Code / GitHub Copilot MCP config)"
     VSCODE_REGISTERED=true
+fi
+if [ "$CONNECTION_MODE" = remote ]; then
+    python3 - "$VSCODE_MCP" <<'VSCODESECRET'
+import json, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as stream:
+    cfg = json.load(stream)
+cfg["servers"]["flaiwheel"]["headers"] = {"Authorization": "Bearer ${input:flaiwheel-token}"}
+inputs = cfg.setdefault("inputs", [])
+if not any(item.get("id") == "flaiwheel-token" for item in inputs):
+    inputs.append({"id": "flaiwheel-token", "type": "promptString", "description": "Flaiwheel MCP bearer token", "password": True})
+with open(path, "w", encoding="utf-8") as stream:
+    json.dump(cfg, stream, indent=2)
+    stream.write("\n")
+VSCODESECRET
+    warn "VS Code config contains a masked bearer prompt. Install CA trust and verify MCP before use."
 fi
 
 # .github/copilot-instructions.md — VS Code Copilot's equivalent of AGENTS.md
@@ -2813,18 +2944,36 @@ _phase10_hook() {
 HOOK_CONF="${PROJECT_DIR}/.cursor/flaiwheel-hook.conf"
 HOOK_DEST="${PROJECT_DIR}/.git/hooks/post-commit"
 
-# Write hook config — no password needed.
-# Flaiwheel trusts requests from 127.0.0.1 (localhost), so the hook
-# authenticates implicitly by running on the same machine as the server.
+# Hook config stores endpoint/secret paths only. Local/legacy trust remains
+# unchanged; remote mode exports an owner-only bearer for authenticated HTTPS.
 cat > "$HOOK_CONF" << HOOKCONFEOF
 # Flaiwheel hook config — DO NOT COMMIT (gitignored via .cursor/)
 # Auto-generated by install.sh
-# No credentials stored: Flaiwheel grants localhost requests without a password.
+# No secret values stored here. Remote credentials are in an owner-only file.
 FLAIWHEEL_URL=${HOST_WEB_URL}
 FLAIWHEEL_PROJECT=${PROJECT}
 HOOKCONFEOF
 chmod 600 "$HOOK_CONF"
-ok "Hook config written: .cursor/flaiwheel-hook.conf (no credentials needed)"
+if [ "$CONNECTION_MODE" = remote ]; then
+    # Export into a user-private directory, never a project/committable file.
+    HOOK_SECRET_DIR="${HOME}/.flaiwheel/${CONTAINER_NAME}"
+    mkdir -p "$HOOK_SECRET_DIR"
+    chmod 700 "$HOOK_SECRET_DIR"
+    HOOK_TOKEN_FILE="${HOOK_SECRET_DIR}/mcp-token"
+    if (umask 077; docker cp "${CONTAINER_NAME}:/data/secrets/mcp-token" "$HOOK_TOKEN_FILE" >/dev/null 2>&1); then
+        chmod 600 "$HOOK_TOKEN_FILE"
+        printf 'FLAIWHEEL_TOKEN_FILE=%q\n' "$HOOK_TOKEN_FILE" >> "$HOOK_CONF"
+        if [ "$TLS_AUTO" = 1 ]; then
+            printf 'FLAIWHEEL_CA_FILE=%q\n' "$CLIENT_CA_PATH" >> "$HOOK_CONF"
+        fi
+        ok "Remote hook uses an owner-only bearer file and verified HTTPS (no secret in config/argv)."
+    else
+        warn "Cannot export hook bearer; hook disabled until FLAIWHEEL_TOKEN_FILE is configured."
+        printf 'FLAIWHEEL_TOKEN_FILE=%q\n' "$HOOK_TOKEN_FILE" >> "$HOOK_CONF"
+    fi
+else
+    ok "Hook config written: .cursor/flaiwheel-hook.conf (local trust)"
+fi
 
 # Download (or copy) the hook script and install it
 HOOK_SCRIPT_URL="https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts/flaiwheel-hook.sh"
@@ -3057,3 +3206,11 @@ else
     echo -e "  Or read file:    ${GREEN}docker exec ${CONTAINER_NAME} cat /data/.admin_password${NC}"
 fi
 echo ""
+
+if [ "$CONNECTION_MODE" = remote ]; then
+    warn "Client setup is NOT verified. Open ${WEB_URL} → Connection guide."
+    warn "Retrieve the bearer privately from ${CONTAINER_NAME}:/data/secrets/mcp-token; store it in your client secret store, never in project JSON or logs."
+    warn "Example on a trusted admin host: umask 077; docker cp ${CONTAINER_NAME}:/data/secrets/mcp-token ./flaiwheel-mcp-token; chmod 600 ./flaiwheel-mcp-token"
+    warn 'VS Code prompts securely. Other clients: configure Authorization: Bearer using their secure secret reference, e.g. ${env:FLAIWHEEL_MCP_TOKEN}; shell: export FLAIWHEEL_MCP_TOKEN="$(cat ./flaiwheel-mcp-token)". Never paste the value into a terminal command/history.'
+    warn "Verify CA fingerprint through a trusted channel, install CA trust, configure Authorization, then test an MCP handshake."
+fi

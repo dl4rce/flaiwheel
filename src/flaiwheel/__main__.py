@@ -17,6 +17,7 @@ import uvicorn
 
 from .auth import AuthManager
 from .config import Config
+from .connection import BearerMiddleware, load_token, validate_connection
 from .logutil import diag
 from .project import PROJECTS_FILE, ProjectRegistry
 from .server import create_mcp_server
@@ -135,13 +136,17 @@ def _resolve_tls_material(config: Config) -> tuple[dict, "TlsMaterial | None"]:
     return {}, None
 
 
-def _run_mcp_sse(mcp_server, host: str, port: int, tls: dict | None = None):
+def _run_mcp_sse(mcp_server, host: str, port: int, tls: dict | None = None, token: str = ""):
     """Run MCP server via SSE, compatible with both old and new mcp SDK versions."""
     tls = tls or {}
     try:
         sse_app = mcp_server.sse_app()
-        uvicorn.run(sse_app, host=host, port=port, log_level="warning", **tls)
+        if token:
+            sse_app = BearerMiddleware(sse_app, token)
+        uvicorn.run(sse_app, host=host, port=port, log_level="warning", proxy_headers=False, **tls)
     except AttributeError:
+        if token or tls:
+            raise RuntimeError("Installed MCP SDK cannot serve authenticated TLS SSE") from None
         try:
             mcp_server.run(transport="sse", host=host, port=port, **tls)
         except TypeError:
@@ -162,7 +167,14 @@ def main():
     if config.transport == "sse":
         try:
             tls, auto_tls = _resolve_tls_material(config)
-        except ValueError as exc:
+            validate_connection(config, tls)
+            if config.connection_mode == "remote":
+                import ssl
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(tls["ssl_certfile"], tls["ssl_keyfile"])
+            if config.mcp_auth_required:
+                load_token(config, create=True)
+        except (ValueError, OSError) as exc:
             diag(f"FATAL: {exc}")
             raise SystemExit(2) from None
 
@@ -204,12 +216,16 @@ def main():
         def run_web():
             uvicorn.run(
                 web_app, host="0.0.0.0", port=config.web_port,
-                log_level="warning",
+                log_level="warning", proxy_headers=False,
+                **(tls if config.connection_mode == "remote" else {}),
             )
 
         web_thread = threading.Thread(target=run_web, daemon=True)
         web_thread.start()
-        diag(f"Web-UI running on http://0.0.0.0:{config.web_port}")
+        web_scheme = "https" if config.connection_mode == "remote" else "http"
+        diag(f"Web-UI running on {config.external_web_url or f'{web_scheme}://0.0.0.0:{config.web_port}'}")
+        if config.connection_mode == "legacy":
+            diag("WARNING: legacy connection profile; authentication and host exposure unchanged. Review connection guide.")
         if config.sse_allowed_hosts and config.sse_dns_rebinding_protection:
             diag(
                 "MCP transport guard allows non-localhost hosts: "
@@ -253,7 +269,8 @@ def main():
                 f"{config.sse_host}:{config.sse_port}"
             )
             diag(f"MCP SSE served over HTTPS on {served} (cert: {tls['ssl_certfile']})")
-        _run_mcp_sse(mcp_server, config.sse_host, config.sse_port, tls)
+        _run_mcp_sse(mcp_server, config.sse_host, config.sse_port, tls,
+                     load_token(config) if config.mcp_auth_required else "")
     else:
         mcp_server.run(transport="stdio")
 

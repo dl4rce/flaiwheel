@@ -9,6 +9,7 @@ Central configuration – configurable via:
 3. Web-UI (writes to /data/config.json)
 """
 import json
+import os
 from pathlib import Path
 from pydantic import BeforeValidator
 from pydantic_settings import BaseSettings, NoDecode
@@ -102,6 +103,12 @@ class Config(BaseSettings):
     transport: Literal["stdio", "sse"] = "sse"
     sse_port: int = 8081
     web_port: int = 8080
+    # Unset profiles preserve existing deployments; the installer selects local.
+    connection_mode: Literal["legacy", "local", "remote"] = "legacy"
+    external_mcp_url: str = ""
+    external_web_url: str = ""
+    mcp_auth_required: bool = False
+    mcp_token_file: str = "/data/secrets/mcp-token"
 
     # ── MCP SSE transport security (remote / LAN deployments) ──
     # Bind address for the MCP SSE server. This is an ADDRESS, not a
@@ -178,7 +185,12 @@ class Config(BaseSettings):
         if CONFIG_FILE.exists():
             try:
                 overrides = json.loads(CONFIG_FILE.read_text())
+                deployment_keys = {"connection_mode", "external_mcp_url", "external_web_url",
+                                   "mcp_auth_required", "mcp_token_file", "sse_tls_auto",
+                                   "sse_tls_certfile", "sse_tls_keyfile", "sse_tls_dir"}
                 for key, value in overrides.items():
+                    if key in deployment_keys and f"MCP_{key.upper()}" in os.environ:
+                        continue
                     if hasattr(config, key) and value != "":
                         setattr(config, key, value)
             except Exception as e:
@@ -190,6 +202,8 @@ class Config(BaseSettings):
         """Persist current config for Web-UI."""
         try:
             CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            CONFIG_FILE.touch(mode=0o600, exist_ok=True)
+            CONFIG_FILE.chmod(0o600)
             CONFIG_FILE.write_text(
                 json.dumps(self.model_dump(), indent=2, default=str)
             )

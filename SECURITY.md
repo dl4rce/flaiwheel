@@ -1,12 +1,11 @@
 # Security Policy
 
-## Supported Versions
+## Version guidance
 
-| Version | Supported |
-|---------|-----------|
-| 3.15.x (latest) | ✅ |
-| 3.14.x | ✅ |
-| < 3.14 | ❌ |
+Use the current release and review its changelog before upgrading. The connection
+profiles described below are introduced in v3.18.0; older releases
+and configurations retain their historical behavior. This document does not
+establish a maintenance lifetime or support window for a release series.
 
 ## Reporting a Vulnerability
 
@@ -36,100 +35,103 @@ Flaiwheel runs entirely self-hosted inside a Docker container on your own infras
 - Security of the Git hosting platform (GitHub, GitLab, etc.) you use for knowledge repos
 - Findings from automated scanners without proof of exploitability
 
-## Transport Security (MCP SSE)
+## Connection security (v3.18)
 
-Flaiwheel's MCP SSE endpoint speaks **plain HTTP**. It is safe only when the
-traffic never leaves the machine, so the default posture is loopback-only.
+### Local, remote and legacy are distinct deployment profiles
 
-**Default (safe):** the MCP transport carries DNS-rebinding protection with an
-allowlist of `127.0.0.1`, `localhost` and `[::1]`. Remote clients receive
-`HTTP 421 Invalid Host header`. This is intentional and does not depend on
-which address the server binds to.
+- **New installer default: `local`.** ENTER selects HTTP Web/MCP with both Docker
+  host publications restricted to `127.0.0.1`. Local Web requests are trusted
+  without credentials, including Docker bridge peers. This is safe only while
+  the host publications are restricted: it is **not** an application-layer
+  loopback/peer-IP guard. Manual Docker deployments must use
+  `-p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081`; do not expose local mode with
+  host networking, public publications or a forwarding proxy.
+- **Explicit `remote`.** Both Web and MCP serve native HTTPS using the same
+  certificate. Web remains on port `8080`, now with `https://`; MCP is
+  `https://<host>:8081/sse` unless host ports are remapped. Web UI/API routes
+  (including connection metadata, CA download and webhooks) require the shared
+  bearer or administrator Basic authentication. The public `/health` probe
+  exposes only `status`, `version` and `zombie_count`, never project/Git metrics;
+  detailed `/api/health` requires authentication. Every MCP
+  route, including SSE message POSTs and reconnects, requires the bearer.
+  Loopback, bridge peers and forwarded headers do not bypass remote auth.
+- **Raw runtime default: `legacy`.** Unset `MCP_CONNECTION_MODE` preserves the old
+  behavior, including legacy Web loopback trust and independently configured
+  MCP TLS. It does not imply safe host publications or upgrade an old LAN HTTP
+  installation into an authenticated remote service. Review both ports.
 
-**Serving remote / LAN clients.** Add the deployment's hostnames to the
-allowlist:
+Ordinary installer updates preserve existing modes, bindings, configuration and
+certificate mounts. They do not silently migrate legacy deployments or
+silently downgrade remote to HTTP. Mode changes require an explicit container
+recreation with backed-up persistent `/data` and `/docs` and complete deployment
+settings; the Web Connection guide is not a mode/TLS toggle. See the
+[README migration guide](README.md#3b-connection-profiles-and-remote-deployment).
 
-```bash
--e MCP_SSE_ALLOWED_HOSTS=flaiwheel.example.com,flaiwheel.lan
-```
+### Remote TLS and endpoint validation
 
-Each entry is accepted both with and without a port. Loopback entries are
-always retained, so SSH tunnels and Host-rewriting proxies keep working.
+Remote requires SSE, `MCP_MCP_AUTH_REQUIRED=true`, absolute HTTPS
+`MCP_EXTERNAL_WEB_URL` and `MCP_EXTERNAL_MCP_URL`, and native TLS. Select a
+persistent generated private CA (`MCP_SSE_TLS_AUTO=true`) or both
+`MCP_SSE_TLS_CERTFILE` (full chain) and `MCP_SSE_TLS_KEYFILE`. Incomplete,
+unreadable or invalid TLS material fails startup rather than serving HTTP.
+Supplied certificates must cover the advertised hostname/IP and be renewed by
+the operator. The installer accepts a read-only directory containing
+`server.crt` and `server.key`. No public ACME issuance, automatic renewal of
+operator certificates or Caddy deployment is provided.
 
-> ⚠️ **Allowlisting removes the `421` — it does not add encryption.** MCP
-> traffic carries search queries, document content, bugfix summaries and write
-> operations. On a non-localhost connection that is cleartext on the wire.
-> See `architecture/2026-03-03-mcp-transport-security-tls-for-remote-deployments.md`:
-> **TLS is required for any non-localhost deployment.** Configure it before
-> announcing the endpoint:
+Generated material persists in `/data/tls` (`MCP_SSE_TLS_DIR` override). Keep
+private keys owner-only and protect backups. Copy only the public `ca.pem` to
+clients through authenticated administrative access. Compare its SHA-256
+certificate fingerprint with the server's fingerprint over a separately trusted
+channel **before** installing it as a root. The authenticated Connection guide
+provides the public CA download and fingerprint, not private keys or the bearer.
+Do not bootstrap trust by ignoring a browser certificate warning.
 
-| Deployment | Encrypted by | Allowlist needed |
-|-----------|--------------|------------------|
-| Same machine | n/a (loopback) | No |
-| **Auto TLS** (`MCP_SSE_TLS_AUTO=true`) | Flaiwheel-issued certificate | ✅ yes |
-| **Native TLS** (`MCP_SSE_TLS_CERTFILE` + `MCP_SSE_TLS_KEYFILE`) | Flaiwheel itself | ✅ yes |
-| SSH local port forward (`ssh -L 8081:localhost:8081`) | SSH | No — arrives as `localhost` |
-| WireGuard / Tailscale | Overlay VPN | No — arrives as `localhost` |
-| Reverse proxy terminating TLS (Caddy/nginx) | Proxy | No — rewrite `Host` to `localhost` |
-| Direct LAN / DNS access | ❌ nothing | ✅ yes — **then terminate TLS** |
+Direct Cursor/Electron and VS Code SSE clients use their operating-system trust
+store; an `env` object on a direct SSE server entry does not establish trust.
+Stdio adapters such as `mcp-remote` can use `NODE_EXTRA_CA_CERTS` for the child
+process. Install trust separately on every client, fully restart the client,
+and verify the actual HTTPS endpoint and authenticated MCP handshake. A config
+file or exported CA is not proof of readiness. Never disable verification with
+`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k` or equivalent overrides.
 
-**Native TLS.** Setting `MCP_SSE_TLS_CERTFILE` and `MCP_SSE_TLS_KEYFILE` serves
-the MCP endpoint over HTTPS directly, so a remote deployment needs **no
-reverse proxy**. Use the full chain, and keep the key readable only by the
-container. This is **fail-closed**: a partial pair or an unreadable file aborts
-startup rather than silently downgrading to plain HTTP, because an operator who
-requested encryption must never unknowingly receive cleartext. The Web UI
-(`MCP_WEB_PORT`) is *not* covered and remains plain HTTP.
+### Bearer handling
 
-**Auto TLS (`MCP_SSE_TLS_AUTO=true`).** A private IP cannot be certified by a
-public CA, so obtaining a certificate for a LAN deployment is not possible in
-the normal way. With this flag Flaiwheel issues its own: a private CA plus a
-server certificate, generated on first start into `MCP_SSE_TLS_DIR`
-(`/data/tls`), covering the allowlisted hosts and loopback — deliberately only
-those. The name set comes from configuration, never from the running
-environment, so it is stable across restarts and the CA is not silently
-replaced.
+`MCP_MCP_TOKEN_FILE` defaults to `/data/secrets/mcp-token`. The generated shared
+bearer persists across restarts in an owned regular `0600` file; symlink paths
+and group/world-readable files are rejected. It is an administrator-level
+shared credential, not a per-user/read-only authorization system. Never expose
+it in URLs, public API/config responses, project JSON, logs or shell history.
+Deliver it through authenticated SSH/SCP or a secret manager, retain owner-only
+permissions and use supported client secret references or masked prompts.
+Revoking a distributed shared token requires coordinating replacement with all
+clients; do not assume deleting a local client file revokes access.
 
-What this does and does not give you:
+Remote post-commit hooks use `FLAIWHEEL_TOKEN_FILE` and optional
+`FLAIWHEEL_CA_FILE` for verified HTTPS. The installer exports a private copy to
+`$HOME/.flaiwheel/<container-name>/mcp-token`; hook configuration stores paths,
+not the bearer. The hook passes credentials through curl configuration on stdin,
+not command-line arguments. Protect those files and never enable shell tracing
+around secrets. Webhook HMAC is separate from transport authentication: standard
+GitHub webhook delivery cannot supply the shared bearer, so use an authenticated
+relay or polling rather than opening an unauthenticated exception.
 
-- ✅ **Confidentiality** — the link is encrypted (verified: TLSv1.3).
-- ✅ **Server identity** — provided each client trusts the generated CA. Direct
-  Cursor/Electron and VS Code SSE connections use the operating-system trust
-  store; an `env` object in a direct remote-server entry does not establish
-  trust. On macOS, importing the verified CA into the user's login keychain with
-  `security add-trusted-cert -r trustRoot` was verified end to end against the
-  live endpoint. Stdio adapters such as `mcp-remote` launch a child process and
-  can use `NODE_EXTRA_CA_CERTS` instead. A client on another machine needs its
-  own copy and trust installation because the container cannot modify that
-  machine's trust store.
-- ⚠️ **No third-party attestation.** Nothing outside your deployment vouches
-  for the certificate. That is the trade-off for a private address, and it is
-  why the CA must stay in a persistent volume — regenerating it invalidates
-  every client that pinned it.
-- ❌ **Never** "make it work" with `NODE_TLS_REJECT_UNAUTHORIZED=0`. That
-  disables verification for the whole client process and defeats the point of
-  the exercise; it is not a supported configuration.
+### Host/Origin checks and network boundaries
 
-The key is written `0600`; the certificates are `0644` so clients can read the
-CA. Auto TLS is **opt-in** because it changes the endpoint's scheme, and it
-**fails closed**: if provisioning fails, startup aborts rather than serving
-cleartext. If you need clients to connect with **no** configuration at all, use
-a certificate from a real CA for a public hostname instead — a private address
-can never be validated automatically.
+The MCP DNS-rebinding guard validates Host/Origin and retains loopback entries;
+`MCP_SSE_ALLOWED_HOSTS` adds explicitly configured hostnames (with or without a
+port). An HTTP 421 is a Host check failure, **not** proof that a socket is
+loopback-bound. Allowlisting a hostname adds neither encryption nor
+authentication. Keep `MCP_SSE_DNS_REBINDING_PROTECTION=true`; disabling it removes
+both Host and Origin checks. `FASTMCP_HOST` is not the supported configuration
+knob; use `MCP_SSE_HOST` for the internal bind and restrict Docker's host
+publications separately.
 
-**Do not disable the guard casually.** `MCP_SSE_DNS_REBINDING_PROTECTION=false`
-turns off validation of **both** the `Host` and `Origin` headers for every
-client, which is what protects a browser on the same network from DNS-rebinding
-attacks against the endpoint. Flaiwheel logs a warning at startup when it is
-off. Prefer allowlisting a specific hostname.
-
-**`FASTMCP_HOST` does not work — do not rely on it.** `FastMCP.__init__` passes
-`host` and `transport_security` into its `Settings(...)` as explicit init
-arguments, and pydantic-settings gives init arguments precedence over
-environment variables. Both `FASTMCP_HOST` and
-`FASTMCP_TRANSPORT_SECURITY__ENABLE_DNS_REBINDING_PROTECTION` are therefore
-read and silently discarded. Use `MCP_SSE_HOST` and
-`MCP_SSE_ALLOWED_HOSTS` instead.
+Restrict remote ports with host/network firewalls to authorized clients. VPNs,
+SSH tunnels and reverse proxies do not automatically make every request arrive
+as localhost or remove certificate/authentication requirements. Keep an existing
+proxy deployment in legacy mode until deliberately migrating its full topology;
+remote mode does not offer a plain-HTTP proxy backend.
 
 ## Image dependency security policy
 
@@ -153,7 +155,7 @@ source updates do not patch an already running container.
 
 ## Dependency Auditing
 
-Project dependencies are audited with `pip-audit` against the OSV database. No known vulnerabilities exist in the current release (`pip-audit .` returns clean).
+Project dependencies can be audited with `pip-audit` against the OSV database. Results depend on the resolved versions, platform and advisory database at scan time; historical scans are not a guarantee about the current release.
 
 **`mcp` is pinned to `>=1.23.0,<2.0.0`.** Below 1.23.0 the MCP Python SDK shipped DNS-rebinding protection **disabled by default** for HTTP-based servers (CVE-2025-66416 / GHSA-9h52-p55h-vw2f): an unauthenticated localhost server could be reached by a malicious website via DNS rebinding, invoking tools on the user's behalf. 1.23.0 enables the guard automatically for loopback binds. Flaiwheel now passes `TransportSecuritySettings` explicitly, so the guard is on regardless — but the floor prevents a fresh resolve from landing on a build where the surrounding behaviour differs from what is documented and tested here.
 

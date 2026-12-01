@@ -53,6 +53,8 @@ class AuthManager:
         try:
             from pathlib import Path
             cred_file = Path("/data/.admin_password")
+            cred_file.touch(mode=0o600, exist_ok=True)
+            cred_file.chmod(0o600)
             cred_file.write_text(password)
         except Exception:
             pass
