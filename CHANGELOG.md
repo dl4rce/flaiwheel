@@ -7,7 +7,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [3.17.0] — Unreleased — GitLab alongside GitHub
+## [3.17.0] — 2026-12-01 — GitLab alongside GitHub
 
 ### Added
 
