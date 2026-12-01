@@ -599,6 +599,25 @@ Requires Node.js. Restart Claude for Mac after editing.
 claude mcp add --transport sse --scope project flaiwheel http://localhost:8081/sse
 ```
 
+### GitHub and GitLab projects side by side
+
+One instance can sync GitHub and GitLab knowledge repositories simultaneously. In **Add Project** or **Git Sync**, enter the repository URL, provider and that project's token. `auto` recognizes exactly `github.com` and `gitlab.com`; select `gitlab` explicitly for a self-managed GitLab host. Nested namespaces such as `https://git.example.com/team/subgroup/knowledge.git` are supported.
+
+For GitLab HTTPS, use a personal/project access token with `read_repository` for pull-only access or `write_repository` for auto-push. The default HTTPS username is `oauth2`; supply the issued username for deploy tokens (read-only Git access). Use HTTPS for token authentication. SSH remotes use Git's existing SSH configuration; the HTTPS token is not applied to SSH and credentials/known hosts must be available inside the service.
+
+Synchronization uses periodic Git pull; this change does not add GitLab webhooks or GitLab CI templates. Switching a configured repository URL does not migrate an existing checkout: add a separate project for a different repository.
+
+Runtime settings are `MCP_GIT_PROVIDER=auto|github|gitlab`, `MCP_GIT_USERNAME` (optional), and `MCP_GIT_TOKEN`. Per-project settings override them; a global token is inherited only for repositories on the same origin (scheme, hostname and port), never across different GitHub/GitLab origins. Prefer separate per-project credentials. Tokens are passed through repository-scoped Git subprocess configuration, not embedded in newly cloned remote URLs. Existing credential-bearing remotes are not migrated automatically.
+
+For installation from a GitLab source checkout, install GitLab CLI (`glab`) and authenticate to the source host first:
+
+```bash
+glab auth login --hostname gitlab.example.com
+FLAIWHEEL_GIT_PROVIDER=gitlab bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts/install.sh)
+```
+
+The installer creates a private knowledge repository in the source namespace, including nested groups. Its CLI credential needs API access and permission to create projects and push; these are broader permissions than an existing repository's runtime token requires. Existing GitHub installations keep their GitHub path. Flaiwheel's software download source remains GitHub regardless of the knowledge provider.
+
 ### 3b. Remote / LAN deployment (serving MCP beyond localhost)
 
 By default the MCP endpoint is **loopback-only**: the transport guard accepts

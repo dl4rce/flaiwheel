@@ -247,7 +247,17 @@
                 </div>
                 <div class="form-group">
                     <label>Knowledge repo URL (optional)</label>
-                    <input type="text" id="add-proj-git" placeholder="https://github.com/org/repo-knowledge.git">
+                    <input type="text" id="add-proj-git" placeholder="https://gitlab.com/group/subgroup/knowledge.git">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Git provider</label>
+                        <select id="add-proj-provider"><option value="auto">Auto (github.com / gitlab.com)</option><option value="github">GitHub</option><option value="gitlab">GitLab (including self-managed)</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Git username (optional)</label>
+                        <input id="add-proj-username" placeholder="Default: oauth2 for GitLab">
+                    </div>
                 </div>
                 <div class="form-row">
                     <div class="form-group">
@@ -411,7 +421,17 @@
                 <h2 style="margin-top:20px;"><span class="icon">&#128225;</span> Git Sync</h2>
                 <div class="form-group">
                     <label>Git repo URL (optional)</label>
-                    <input type="text" id="cfg-git-url" placeholder="https://github.com/user/docs.git">
+                    <input type="text" id="cfg-git-url" placeholder="https://github.com/org/docs.git or GitLab URL">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Git provider</label>
+                        <select id="cfg-git-provider"><option value="auto">Auto (github.com / gitlab.com)</option><option value="github">GitHub</option><option value="gitlab">GitLab (including self-managed)</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Git username (optional)</label>
+                        <input id="cfg-git-username" placeholder="Default: oauth2 for GitLab">
+                    </div>
                 </div>
                 <div class="form-row">
                     <div class="form-group">
@@ -722,6 +742,8 @@
             git_repo_url: document.getElementById('add-proj-git').value.trim(),
             git_branch: document.getElementById('add-proj-branch').value.trim() || 'main',
             git_token: document.getElementById('add-proj-token').value.trim(),
+            git_provider: document.getElementById('add-proj-provider').value,
+            git_username: document.getElementById('add-proj-username').value.trim(),
         };
         toast('info', 'Adding project...');
         var result = await api('POST', '/projects', body);
@@ -783,6 +805,8 @@
 
         var pc = data.config.project || {};
         document.getElementById('cfg-git-url').value = pc.git_repo_url || currentConfig.git_repo_url || '';
+        document.getElementById('cfg-git-provider').value = pc.git_provider || currentConfig.git_provider || 'auto';
+        document.getElementById('cfg-git-username').value = pc.git_username || currentConfig.git_username || '';
         document.getElementById('cfg-git-branch').value = pc.git_branch || currentConfig.git_branch;
         document.getElementById('cfg-git-interval').value = pc.git_sync_interval || currentConfig.git_sync_interval;
         document.getElementById('cfg-git-auto-push').checked = (pc.git_auto_push !== undefined ? pc.git_auto_push : currentConfig.git_auto_push) !== false;
@@ -1033,6 +1057,8 @@
                 git_branch: document.getElementById('cfg-git-branch').value,
                 git_sync_interval: parseInt(document.getElementById('cfg-git-interval').value),
                 git_token: document.getElementById('cfg-git-token').value || undefined,
+                git_provider: document.getElementById('cfg-git-provider').value,
+                git_username: document.getElementById('cfg-git-username').value.trim(),
                 git_auto_push: document.getElementById('cfg-git-auto-push').checked,
             };
             await fetch('/api/projects/' + encodeURIComponent(currentProject) + '/config', {

@@ -18,6 +18,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from .config import Config
+from .git_auth import git_environment
 from .health import PUSH_FAILURE_THRESHOLD, HealthTracker
 from .indexer import DocsIndexer
 from .logutil import diag
@@ -59,7 +60,7 @@ class GitWatcher:
 
         diag(f"Cloning {self.config.git_repo_url} -> {docs}")
 
-        clone_url = self._auth_url(self.config.git_repo_url)
+        clone_url = self.config.git_repo_url
 
         subprocess.run(
             [
@@ -70,7 +71,7 @@ class GitWatcher:
                 clone_url,
                 str(docs),
             ],
-            check=True,
+            check=True, env=self._git_env(),
         )
 
         self._configure_git_identity()
@@ -218,7 +219,7 @@ class GitWatcher:
         try:
             push_result = subprocess.run(
                 ["git", "-C", str(git_dir), "push"],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, env=self._git_env(),
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             self._record_push_failure(str(exc))
@@ -280,7 +281,7 @@ class GitWatcher:
             # Counts are meaningless against a stale remote ref.
             fetched = subprocess.run(
                 ["git", "-C", str(git_dir), "fetch", "--quiet"],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, env=self._git_env(),
             )
             if fetched.returncode != 0:
                 return {"status": "unknown", "ahead": 0, "behind": 0,
@@ -572,7 +573,7 @@ class GitWatcher:
             try:
                 subprocess.run(
                     ["git", "-C", str(git_dir), "fetch", "--unshallow"],
-                    capture_output=True, timeout=60,
+                    capture_output=True, timeout=60, env=self._git_env(),
                 )
                 diag("Unshallowed git repo for proper pull support")
             except Exception:
@@ -583,7 +584,7 @@ class GitWatcher:
         try:
             subprocess.run(
                 ["git", "-C", str(git_dir), "pull", "--ff-only"],
-                capture_output=True, timeout=30, check=True,
+                capture_output=True, timeout=30, check=True, env=self._git_env(),
             )
         except subprocess.CalledProcessError as e:
             if self.health:
@@ -607,12 +608,11 @@ class GitWatcher:
 
         return changed
 
-    # ── Auth URL helper ──────────────────────────────
-
-    def _auth_url(self, url: str) -> str:
-        if self.config.git_token and "github.com" in url:
-            return url.replace("https://", f"https://{self.config.git_token}@")
-        return url
+    def _git_env(self) -> dict[str, str]:
+        return git_environment(
+            self.config.git_repo_url, self.config.git_token,
+            self.config.git_provider, self.config.git_username,
+        )
 
     # ── Background sync loop ─────────────────────────
 

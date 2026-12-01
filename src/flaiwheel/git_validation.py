@@ -8,13 +8,13 @@ import subprocess
 from pathlib import Path
 
 
-def validate_git_remote(docs_path: str, branch: str) -> str | None:
+def validate_git_remote(docs_path: str, branch: str, *, git_env: dict[str, str] | None = None) -> str | None:
     """Return a safe warning on failure, without exposing Git output or URLs.
 
     A successful dry-run is not proof of future write access: a no-op may not
     exercise server authorization or hooks.
     """
-    env = os.environ.copy()
+    env = git_env.copy() if git_env is not None else os.environ.copy()
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="false", SSH_ASKPASS="false")
     commands = (
         ("remote reachability", ["ls-remote", "--", "origin"]),

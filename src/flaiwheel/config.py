@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, NoDecode
 from typing import Annotated, Any, Literal
 
 from .logutil import diag
+from .git_auth import GitProvider
 
 CONFIG_FILE = Path("/data/config.json")
 
@@ -78,6 +79,8 @@ class Config(BaseSettings):
     git_sync_interval: int = 300
     git_docs_subpath: str = ""
     git_token: str = ""
+    git_provider: GitProvider = "auto"
+    git_username: str = ""
     git_auto_push: bool = True
     git_commit_prefix: str = "knowledge"
     webhook_secret: str = ""

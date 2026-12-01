@@ -7,6 +7,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.17.0] — 2026-12-01 — GitLab alongside GitHub
+
+### Added
+
+- GitLab.com and self-managed GitLab knowledge repositories alongside existing GitHub projects, including nested groups, provider selection, and optional HTTPS usernames in project settings and MCP setup.
+- GitLab installer onboarding using authenticated `glab`, with private knowledge-repository creation in the source namespace. GitHub onboarding and the public software download source remain unchanged.
+- Opt-in disposable local GitLab integration regression tests for private repository clone, push, pull and credential failures, alongside provider/installer/API unit tests.
+- Production two-container end-to-end coverage with verified GitLab HTTPS, real embeddings/MCP/Web operations, restart persistence and PTY-driven onboarding using actual `glab` commands.
+
+### Changed
+
+- Git credentials are repository-scoped subprocess settings rather than embedded in newly cloned remote URLs; credential helpers and redirects are disabled for explicit token authentication. Existing credential-bearing remotes are not automatically migrated.
+- Global credential fallback is restricted to the same repository origin (scheme, hostname and port). Cross-host projects must configure their own token; this prevents GitHub credentials being reused for GitLab.
+- Project credential updates now reach the active Git watcher without a restart.
+
 ## [3.16.1] — 2026-11-28 — Git sync and process hardening
 
 ### Fixed

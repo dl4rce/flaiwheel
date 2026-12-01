@@ -29,7 +29,7 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
 fi
 
 # ── Version (keep in sync with src/flaiwheel/__init__.py) ───────────────────
-_FW_VERSION="3.16.1"
+_FW_VERSION="3.17.0"
 # raw.githubusercontent.com can serve a stale `install.sh` on branch `main` while
 # other files (e.g. pyproject.toml) update sooner. Resolve the canonical release
 # version from main so Docker rebuild / "already running" checks match PyPI + tags.
@@ -103,6 +103,146 @@ warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
 
 fail()  { echo -e "${RED}[✗]${NC} $1"; exit 1; }
 
+# Knowledge hosting is independent of the public GitHub installer/image source.
+# FLAIWHEEL_GIT_PROVIDER=auto|github|gitlab (default auto). Unknown hosts require
+# an explicit provider, e.g. FLAIWHEEL_GIT_PROVIDER=gitlab for self-managed GitLab.
+# FLAIWHEEL_GIT_HOST supplies the host for namespace/repo clone input.
+# GitLab requires glab installed and authenticated with an API-capable token:
+#   glab auth login --hostname gitlab.example
+#   FLAIWHEEL_GIT_PROVIDER=gitlab bash scripts/install.sh
+# Creation uses the source namespace (including subgroups), private visibility
+# and a main default branch; the token must allow project creation and Git push.
+# GitLab CLI is not auto-installed. Installer downloads still come from GitHub.
+_parse_project_remote() {
+    local parsed
+    parsed=$(python3 - "$1" <<'REMOTE_PY'
+import re, sys
+from urllib.parse import urlsplit
+value = sys.argv[1]
+if "://" in value:
+    url = urlsplit(value)
+    if url.scheme not in ("https", "ssh") or url.password or (url.scheme == "https" and url.username):
+        sys.exit("Use a credential-free HTTPS or SSH remote")
+    host = url.hostname if url.scheme == "ssh" else url.netloc
+    path = url.path.lstrip("/")
+else:
+    match = re.fullmatch(r"(?:[^@/]+@)?([^/:]+):(.+)", value)
+    if not match:
+        sys.exit("Use a full HTTPS or SSH remote")
+    host, path = match.groups()
+path = path.removesuffix(".git").rstrip("/")
+parts = path.split("/")
+if not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", host) or len(parts) < 2 or any(
+    not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", part) or part in (".", "..") for part in parts
+):
+    sys.exit("Invalid repository host or namespace/path")
+print(host.lower(), "/".join(parts[:-1]), parts[-1], sep="\n")
+REMOTE_PY
+    ) || fail "Invalid repository remote: use a credential-free HTTPS or SSH URL."
+    GIT_HOST=$(printf '%s\n' "$parsed" | sed -n '1p')
+    OWNER=$(printf '%s\n' "$parsed" | sed -n '2p')
+    REPO_NAME=$(printf '%s\n' "$parsed" | sed -n '3p')
+    GIT_PROVIDER="${FLAIWHEEL_GIT_PROVIDER:-auto}"
+    case "$GIT_PROVIDER" in
+        auto)
+            case "$GIT_HOST" in
+                github.com) GIT_PROVIDER=github ;;
+                gitlab.com) GIT_PROVIDER=gitlab ;;
+                *) fail "Unknown Git host. Set FLAIWHEEL_GIT_PROVIDER=github or gitlab explicitly." ;;
+            esac ;;
+        github|gitlab) ;;
+        *) fail "FLAIWHEEL_GIT_PROVIDER must be auto, github or gitlab." ;;
+    esac
+    case "$GIT_HOST:$GIT_PROVIDER" in
+        github.com:gitlab|gitlab.com:github) fail "Provider does not match the repository host." ;;
+    esac
+    GIT_BASE_URL="https://${GIT_HOST}"
+    GIT_USERNAME=oauth2
+    [ "$GIT_PROVIDER" != github ] || GIT_USERNAME=x-access-token
+}
+
+_ensure_provider_auth() {
+    if [ "$GIT_PROVIDER" = github ]; then
+        _ensure_github_auth
+        GIT_TOKEN=$(gh auth token --hostname "$GIT_HOST" 2>/dev/null || true)
+    else
+        command -v glab &>/dev/null || fail "Install GitLab CLI (glab), then run: glab auth login --hostname ${GIT_HOST} (without sudo)."
+        glab auth status --hostname "$GIT_HOST" &>/dev/null || fail "Run: glab auth login --hostname ${GIT_HOST} (without sudo)."
+        # glab has no `auth token` command. Match its documented environment
+        # token precedence, otherwise read the selected host's stored token.
+        GIT_TOKEN="${GITLAB_TOKEN:-${GITLAB_ACCESS_TOKEN:-${OAUTH_TOKEN:-}}}"
+        if [ -z "$GIT_TOKEN" ]; then
+            GIT_TOKEN=$(glab config get token --host "$GIT_HOST" 2>/dev/null || true)
+        fi
+    fi
+    [ -n "$GIT_TOKEN" ] || fail "Could not retrieve ${GIT_PROVIDER} token for ${GIT_HOST}."
+}
+
+# Keep credentials out of argv and clone remotes. Restrict the header to one
+# repository and refuse redirects so an authenticated request cannot migrate.
+_provider_git() {
+    local auth repo_url
+    if [ "${1:-}" = clone ]; then
+        repo_url="$2"
+    else
+        repo_url=$(git remote get-url origin) || return 1
+    fi
+    case "$repo_url" in
+        "${GIT_BASE_URL}/"*) ;;
+        *) fail "Repository URL does not match the authenticated provider host." ;;
+    esac
+    auth=$(printf '%s' "${GIT_USERNAME}:${GIT_TOKEN}" | base64 | tr -d '\r\n')
+    GIT_CONFIG_COUNT=3 \
+    GIT_CONFIG_KEY_0="http.${repo_url}.extraHeader" \
+    GIT_CONFIG_VALUE_0="Authorization: Basic ${auth}" \
+    GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false \
+    GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2= \
+        git "$@"
+}
+
+_repo_exists() {
+    if [ "$GIT_PROVIDER" = github ]; then
+        gh repo view "${GIT_HOST}/${OWNER}/${KNOWLEDGE_REPO}"
+    else
+        local encoded
+        encoded=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=""))' "${OWNER}/${KNOWLEDGE_REPO}")
+        glab api --hostname "$GIT_HOST" "projects/${encoded}"
+    fi
+}
+
+_create_knowledge_repo() {
+    if [ "$GIT_PROVIDER" = github ]; then
+        gh repo create "${GIT_HOST}/${OWNER}/${KNOWLEDGE_REPO}" --private --description "Knowledge base for ${PROJECT} (managed by Flaiwheel)"
+    else
+        local encoded namespace_id username user_json group_json
+        user_json=$(glab api --hostname "$GIT_HOST" user) || return 1
+        username=$(printf '%s' "$user_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["username"])') || return 1
+        if [ "$OWNER" = "$username" ]; then
+            namespace_id=""
+        else
+            encoded=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=""))' "$OWNER")
+            group_json=$(glab api --hostname "$GIT_HOST" "groups/${encoded}") || return 1
+            namespace_id=$(printf '%s' "$group_json" | python3 -c 'import json,sys; value=json.load(sys.stdin)["id"]; assert isinstance(value, int) and value > 0; print(value)') || return 1
+            [ -n "$namespace_id" ] || return 1
+        fi
+        local args=()
+        [ -z "$namespace_id" ] || args=(-f "namespace_id=${namespace_id}")
+        glab api --hostname "$GIT_HOST" --method POST projects \
+            -f "name=${KNOWLEDGE_REPO}" -f "path=${KNOWLEDGE_REPO}" \
+            -f visibility=private \
+            -f "description=Knowledge base for ${PROJECT} (managed by Flaiwheel)" "${args[@]}"
+    fi
+}
+
+# Empty remotes inherit the host/user default branch, not necessarily main.
+# Runtime registration always uses main, so establish it before the first commit.
+_initialize_knowledge_repo() {
+    git checkout -B main || return 1
+    git add README.md FLAIWHEEL_TOOLS.md architecture/ api/ bugfix-log/ best-practices/ setup/ changelog/ tests/ || return 1
+    git commit -m "init: knowledge base structure (created by Flaiwheel installer)" || return 1
+    _provider_git push --set-upstream origin main
+}
+
 # ── Cold-Start functions (defined early — called from all paths) ──────────
 
 _do_coldstart_analysis() {
@@ -139,12 +279,10 @@ print(report)
 _run_coldstart() {
     local _SRC_PATH="/src/${PROJECT}"
     local _CACHE_FILE="/data/coldstart-${PROJECT}.md"
-    local _SOURCE_REPO_URL="https://github.com/${OWNER}/${PROJECT}.git"
+    local _SOURCE_REPO_URL="${GIT_BASE_URL}/${OWNER}/${PROJECT}.git"
 
-    local _AUTHED_SOURCE_URL="$_SOURCE_REPO_URL"
-    if [ -n "${GH_TOKEN:-}" ] && [[ "$_SOURCE_REPO_URL" == https://github.com/* ]]; then
-        _AUTHED_SOURCE_URL="${_SOURCE_REPO_URL/https:\/\//https:\/\/${GH_TOKEN}@}"
-    fi
+    local _SOURCE_AUTH
+    _SOURCE_AUTH=$(printf '%s' "${GIT_USERNAME}:${GIT_TOKEN}" | base64 | tr -d '\r\n')
 
     local _SRC_EXISTS=false
     local _CACHE_EXISTS=false
@@ -204,12 +342,20 @@ _run_coldstart() {
     # _ANSWER is y — run (re-)analysis regardless of cache
     info "Cloning ${OWNER}/${PROJECT} into container at ${_SRC_PATH} ..."
     docker exec "${CONTAINER_NAME}" rm -rf "$_SRC_PATH" 2>/dev/null || true
-    if docker exec "${CONTAINER_NAME}" \
-        git clone --depth 1 "$_AUTHED_SOURCE_URL" "$_SRC_PATH" 2>/dev/null; then
+    if GIT_CONFIG_COUNT=3 \
+        GIT_CONFIG_KEY_0="http.${_SOURCE_REPO_URL}.extraHeader" \
+        GIT_CONFIG_VALUE_0="Authorization: Basic ${_SOURCE_AUTH}" \
+        GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false \
+        GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2= \
+        docker exec -e GIT_CONFIG_COUNT \
+            -e GIT_CONFIG_KEY_0 -e GIT_CONFIG_VALUE_0 \
+            -e GIT_CONFIG_KEY_1 -e GIT_CONFIG_VALUE_1 \
+            -e GIT_CONFIG_KEY_2 -e GIT_CONFIG_VALUE_2 "${CONTAINER_NAME}" \
+        git clone --depth 1 "$_SOURCE_REPO_URL" "$_SRC_PATH" 2>/dev/null; then
         ok "Source repo cloned to ${_SRC_PATH} inside container"
         _do_coldstart_analysis "$_SRC_PATH" "$_CACHE_FILE"
     else
-        warn "Could not clone ${OWNER}/${PROJECT}. Check repo visibility and GitHub auth."
+        warn "Could not clone ${OWNER}/${PROJECT}. Check repo visibility and provider authentication."
         echo -e "  Run manually later:"
         echo -e "    ${GREEN}docker exec ${CONTAINER_NAME} git clone --depth 1 ${_SOURCE_REPO_URL} ${_SRC_PATH}${NC}"
         echo -e "  Then: ${GREEN}analyze_codebase(\"${_SRC_PATH}\")${NC} via MCP"
@@ -399,6 +545,7 @@ if ! command -v python3 &>/dev/null; then
     fi
 fi
 
+_ensure_github_auth() {
 # 1. gh CLI installed — auto-install if missing
 if ! command -v gh &>/dev/null; then
     warn "GitHub CLI (gh) not found. Attempting auto-install..."
@@ -487,7 +634,7 @@ if ! command -v gh &>/dev/null; then
         ok "GitHub CLI installed: $(gh --version | head -1)"
         # Freshly installed — gh is not yet authenticated. Guide the user explicitly
         # to run auth WITHOUT sudo (credentials must live in the current user's home).
-        if ! gh auth status &>/dev/null; then
+        if ! gh auth status --hostname "$GIT_HOST" &>/dev/null; then
             echo ""
             echo -e "  ${YELLOW}${BOLD}┌─────────────────────────────────────────────────────────┐${NC}"
             echo -e "  ${YELLOW}${BOLD}│  ACTION REQUIRED — GitHub CLI authentication            │${NC}"
@@ -520,7 +667,7 @@ fi
 
 # 2. gh authenticated — also catches the case where gh was already installed but auth
 #    was done with sudo (credentials under /root/.config/gh, invisible to current user)
-if ! gh auth status &>/dev/null; then
+if ! gh auth status --hostname "$GIT_HOST" &>/dev/null; then
     echo ""
     echo -e "  ${RED}${BOLD}GitHub CLI is not authenticated for the current user.${NC}"
     echo ""
@@ -535,6 +682,8 @@ if ! gh auth status &>/dev/null; then
     exit 1
 fi
 
+}
+
 # 3. Inside a git repo — if not, offer to clone or cd into one
 if ! git rev-parse --is-inside-work-tree &>/dev/null; then
     echo ""
@@ -543,30 +692,31 @@ if ! git rev-parse --is-inside-work-tree &>/dev/null; then
     echo ""
     echo -e "  Options:"
     echo -e "    ${BOLD}1)${NC} Enter the path to an existing local project"
-    echo -e "    ${BOLD}2)${NC} Clone a GitHub repo now"
+    echo -e "    ${BOLD}2)${NC} Clone a GitHub or GitLab repo now"
     echo ""
     # Read from /dev/tty so interactive prompts work even when piped through curl | bash
     read -p "  Choose [1/2]: " -n 1 -r _REPO_CHOICE </dev/tty
     echo ""
 
     if [[ "$_REPO_CHOICE" == "2" ]]; then
-        read -p "  GitHub repo (owner/repo or full URL): " _CLONE_URL </dev/tty
-        # Normalise: accept "owner/repo", "github.com/owner/repo", or full https/ssh URL
-        if [[ "$_CLONE_URL" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]]; then
-            _CLONE_URL="https://github.com/${_CLONE_URL}.git"
-        elif [[ "$_CLONE_URL" =~ ^github\.com/ ]]; then
-            _CLONE_URL="https://${_CLONE_URL}"
+        read -p "  Repository (namespace/repo or full URL): " _CLONE_URL </dev/tty
+        if [[ "$_CLONE_URL" != *://* && "$_CLONE_URL" != *:* ]]; then
+            _CLONE_HOST="${FLAIWHEEL_GIT_HOST:-}"
+            if [ -z "$_CLONE_HOST" ]; then
+                case "$_CLONE_URL" in
+                    github.com/*|gitlab.com/*) _CLONE_HOST="${_CLONE_URL%%/*}" ;;
+                    *) _CLONE_HOST=github.com ;;
+                esac
+                if [[ "$_CLONE_URL" != github.com/* && "$_CLONE_URL" != gitlab.com/* ]] && [ "${FLAIWHEEL_GIT_PROVIDER:-auto}" = gitlab ]; then
+                    _CLONE_HOST=gitlab.com
+                fi
+            fi
+            _CLONE_URL="https://${_CLONE_HOST}/${_CLONE_URL#${_CLONE_HOST}/}"
         fi
-        # Strip trailing .git for display, ensure it ends with .git for clone
-        _CLONE_URL="${_CLONE_URL%.git}.git"
-        _CLONE_DIR=$(basename "${_CLONE_URL%.git}")
-        # Inject gh token into https URL so clone doesn't prompt for credentials
-        _GH_TOKEN_FOR_CLONE=$(gh auth token 2>/dev/null || true)
-        if [ -n "$_GH_TOKEN_FOR_CLONE" ] && [[ "$_CLONE_URL" == https://github.com/* ]]; then
-            _AUTHED_URL="${_CLONE_URL/https:\/\//https:\/\/${_GH_TOKEN_FOR_CLONE}@}"
-        else
-            _AUTHED_URL="$_CLONE_URL"
-        fi
+        _parse_project_remote "$_CLONE_URL"
+        _ensure_provider_auth
+        _CLONE_URL="${GIT_BASE_URL}/${OWNER}/${REPO_NAME}.git"
+        _CLONE_DIR="$REPO_NAME"
         info "Cloning ${_CLONE_URL}..."
         if [ -d "$_CLONE_DIR" ]; then
             warn "Directory '${_CLONE_DIR}' already exists."
@@ -578,15 +728,15 @@ if ! git rev-parse --is-inside-work-tree &>/dev/null; then
             echo ""
             if [[ "$_CLONE_CHOICE" == "2" ]]; then
                 rm -rf "$_CLONE_DIR"
-                git clone "$_AUTHED_URL" "$_CLONE_DIR" 2>&1 | grep -v 'token\|password\|credential' \
-                    || fail "Clone failed. Check the repo name and your GitHub access."
+                _provider_git clone "$_CLONE_URL" "$_CLONE_DIR" 2>/dev/null \
+                    || fail "Clone failed. Check the repo name and your repository access."
                 ok "Re-cloned: ${_CLONE_DIR}"
             else
                 ok "Using existing directory: ${_CLONE_DIR}"
             fi
         else
-            git clone "$_AUTHED_URL" "$_CLONE_DIR" 2>&1 | grep -v 'token\|password\|credential' \
-                || fail "Clone failed. Check the repo name and your GitHub access."
+            _provider_git clone "$_CLONE_URL" "$_CLONE_DIR" 2>/dev/null \
+                || fail "Clone failed. Check the repo name and your repository access."
         fi
         cd "$_CLONE_DIR" || fail "Could not enter cloned directory."
         ok "Cloned and entered: $(pwd)"
@@ -598,7 +748,7 @@ if ! git rev-parse --is-inside-work-tree &>/dev/null; then
         fi
         cd "$_PROJECT_PATH" || fail "Could not cd into ${_PROJECT_PATH}"
         if ! git rev-parse --is-inside-work-tree &>/dev/null; then
-            fail "Still not inside a git repo at: $(pwd)\nRun: git init && git remote add origin <your-github-url>"
+            fail "Still not inside a git repo at: $(pwd)\nRun: git init && git remote add origin <your-repository-url>"
         fi
         ok "Using project at: $(pwd)"
     fi
@@ -607,8 +757,11 @@ fi
 # 4. Has a remote
 REMOTE_URL=$(git remote get-url origin 2>/dev/null || true)
 if [ -z "$REMOTE_URL" ]; then
-    fail "No git remote 'origin' found. Push your project to GitHub first.\n  Run: git remote add origin https://github.com/YOUR_ORG/YOUR_REPO.git"
+    fail "No git remote 'origin' found. Configure your GitHub or GitLab project remote first.\n  Run: git remote add origin https://github.com/YOUR_ORG/YOUR_REPO.git"
 fi
+
+_parse_project_remote "$REMOTE_URL"
+_ensure_provider_auth
 
 # 5. Docker installed and running — auto-install if missing
 if ! command -v docker &>/dev/null; then
@@ -691,10 +844,6 @@ ok "All prerequisites met"
 #  PHASE 2: Detect project info from git remote
 # ══════════════════════════════════════════════════════
 
-# Extract owner and repo name from remote URL
-# Handles: git@github.com:owner/repo.git  AND  https://github.com/owner/repo.git
-OWNER=$(echo "$REMOTE_URL" | sed -E 's|.*[:/]([^/]+)/[^/]+\.git$|\1|; s|.*[:/]([^/]+)/[^/]+$|\1|')
-REPO_NAME=$(echo "$REMOTE_URL" | sed -E 's|.*[:/][^/]+/([^/]+)\.git$|\1|; s|.*[:/][^/]+/([^/]+)$|\1|')
 PROJECT_DIR=$(git rev-parse --show-toplevel)
 
 # If running from inside a knowledge repo (ends with -knowledge), derive the
@@ -1037,6 +1186,10 @@ if [ "$FAST_PATH" = false ]; then
 
         OLD_ENV=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$EXISTING_CONTAINER" 2>/dev/null || true)
         OLD_REPO_URL=$(echo "$OLD_ENV" | grep "^MCP_GIT_REPO_URL=" | cut -d= -f2- || true)
+        [ -n "$OLD_REPO_URL" ] || fail "Existing container has no knowledge repository URL; configure it before updating."
+        OLD_GIT_PROVIDER=$(echo "$OLD_ENV" | grep "^MCP_GIT_PROVIDER=" | cut -d= -f2- || true)
+        OLD_GIT_USERNAME=$(echo "$OLD_ENV" | grep "^MCP_GIT_USERNAME=" | cut -d= -f2- || true)
+        OLD_GIT_TOKEN=$(echo "$OLD_ENV" | grep "^MCP_GIT_TOKEN=" | cut -d= -f2- || true)
         OLD_AUTO_PUSH=$(echo "$OLD_ENV" | grep "^MCP_GIT_AUTO_PUSH=" | cut -d= -f2- || true)
         OLD_WEBHOOK_SECRET=$(echo "$OLD_ENV" | grep "^MCP_WEBHOOK_SECRET=" | cut -d= -f2- || true)
 
@@ -1046,6 +1199,7 @@ if [ "$FAST_PATH" = false ]; then
         # upgrade (2026-09-11 finding). Explicit values are re-applied below.
         OLD_MCP_ENV=$(echo "$OLD_ENV" | grep -E '^MCP_' || true)
         OLD_MCP_ENV=$(echo "$OLD_MCP_ENV" | grep -vE '^MCP_(GIT_REPO_URL|GIT_AUTO_PUSH|WEBHOOK_SECRET|GIT_TOKEN)=' || true)
+        OLD_MCP_ENV=$(echo "$OLD_MCP_ENV" | grep -vE '^MCP_GIT_(PROVIDER|USERNAME)=' || true)
         # An explicit installer switch must override the inherited container
         # value in either direction. Unset still preserves the deployed mode.
         if [ "$TLS_AUTO_EXPLICIT" = true ]; then
@@ -1171,13 +1325,13 @@ _export_client_ca() {
 #  PHASE 3: Create knowledge repo (if it doesn't exist)
 # ══════════════════════════════════════════════════════
 
-if gh repo view "${OWNER}/${KNOWLEDGE_REPO}" &>/dev/null 2>&1; then
+if _repo_exists &>/dev/null 2>&1; then
     ok "Knowledge repo ${OWNER}/${KNOWLEDGE_REPO} already exists"
-    KNOWLEDGE_REPO_URL="https://github.com/${OWNER}/${KNOWLEDGE_REPO}.git"
+    KNOWLEDGE_REPO_URL="${GIT_BASE_URL}/${OWNER}/${KNOWLEDGE_REPO}.git"
 
     # Ensure FLAIWHEEL_TOOLS.md exists (add/update for existing repos)
     TMPDIR=$(mktemp -d)
-    if gh repo clone "${OWNER}/${KNOWLEDGE_REPO}" "$TMPDIR" 2>/dev/null; then
+    if _provider_git clone "$KNOWLEDGE_REPO_URL" "$TMPDIR" 2>/dev/null; then
         pushd "$TMPDIR" > /dev/null
         cat > FLAIWHEEL_TOOLS.md << 'TOOLSEOF'
 # Flaiwheel MCP Tools
@@ -1243,7 +1397,7 @@ TOOLSEOF
             fi
         done
         git add FLAIWHEEL_TOOLS.md architecture/ api/ bugfix-log/ best-practices/ setup/ changelog/ tests/
-        git diff --staged --quiet || { git commit -m "docs: add/update Flaiwheel tools + ensure directory structure" && git push origin main 2>/dev/null || git push origin master 2>/dev/null; }
+        git diff --staged --quiet || { git commit -m "docs: add/update Flaiwheel tools + ensure directory structure" && _provider_git push origin main 2>/dev/null || _provider_git push origin master 2>/dev/null; }
         popd > /dev/null
         ok "Knowledge repo updated (tools + directory structure)"
     fi
@@ -1251,13 +1405,13 @@ TOOLSEOF
 else
     info "Creating knowledge repo ${OWNER}/${KNOWLEDGE_REPO} (private)..."
 
-    gh repo create "${OWNER}/${KNOWLEDGE_REPO}" --private --description "Knowledge base for ${PROJECT} (managed by Flaiwheel)" || \
-        fail "Failed to create repo. Check your gh permissions."
+    _create_knowledge_repo || \
+        fail "Failed to create repo. Check your provider permissions."
 
     # Clone, init structure, push
     TMPDIR=$(mktemp -d)
-    git clone "https://github.com/${OWNER}/${KNOWLEDGE_REPO}.git" "$TMPDIR" 2>/dev/null || \
-        gh repo clone "${OWNER}/${KNOWLEDGE_REPO}" "$TMPDIR" 2>/dev/null
+    KNOWLEDGE_REPO_URL="${GIT_BASE_URL}/${OWNER}/${KNOWLEDGE_REPO}.git"
+    _provider_git clone "$KNOWLEDGE_REPO_URL" "$TMPDIR" 2>/dev/null || fail "Could not clone knowledge repo."
 
     pushd "$TMPDIR" > /dev/null
 
@@ -1347,36 +1501,27 @@ TOOLSEOF
         echo -e "# ${dir}\n\nThis directory contains ${dir} documentation managed by Flaiwheel.\nAdd .md files here or use the corresponding write tool." > "${dir}/README.md"
     done
 
-    git add README.md FLAIWHEEL_TOOLS.md architecture/ api/ bugfix-log/ best-practices/ setup/ changelog/ tests/
-    git commit -m "init: knowledge base structure (created by Flaiwheel installer)"
-    git push origin main 2>/dev/null || git push origin master 2>/dev/null
+    _initialize_knowledge_repo || fail "Could not initialize knowledge repo on main."
 
     popd > /dev/null
     rm -rf "$TMPDIR"
 
-    KNOWLEDGE_REPO_URL="https://github.com/${OWNER}/${KNOWLEDGE_REPO}.git"
+    KNOWLEDGE_REPO_URL="${GIT_BASE_URL}/${OWNER}/${KNOWLEDGE_REPO}.git"
     ok "Knowledge repo created and initialized"
 fi
 
 echo ""
 
 # ══════════════════════════════════════════════════════
-#  PHASE 4: Get GitHub token (runs in parallel with Phase 3 above)
+#  PHASE 4: Provider credentials were resolved before repository onboarding
 # ══════════════════════════════════════════════════════
-
-# Phase 3 already ran synchronously (needs KNOWLEDGE_REPO_URL output).
-# Token fetch is instant but kept here for clarity.
-GH_TOKEN=$(gh auth token 2>/dev/null || true)
-if [ -z "$GH_TOKEN" ]; then
-    fail "Could not retrieve GitHub token from gh CLI. Run: gh auth login"
-fi
 
 # ══════════════════════════════════════════════════════
 #  PHASE 5: Build and start Flaiwheel Docker container
 #  (skipped entirely on fast path — container already running)
 # ══════════════════════════════════════════════════════
 
-KNOWLEDGE_REPO_URL="${KNOWLEDGE_REPO_URL:-https://github.com/${OWNER}/${KNOWLEDGE_REPO}.git}"
+KNOWLEDGE_REPO_URL="${KNOWLEDGE_REPO_URL:-${GIT_BASE_URL}/${OWNER}/${KNOWLEDGE_REPO}.git}"
 
 if [ "$FAST_PATH" = true ]; then
     # ── Fast path: register project with the already-running container ──
@@ -1400,7 +1545,7 @@ if [ "$FAST_PATH" = true ]; then
         else
             REG_RESULT=$(curl -sf -X POST -u "admin:${REG_PASS}" \
                 -H "Content-Type: application/json" \
-                -d "{\"name\": \"${PROJECT}\", \"git_repo_url\": \"${KNOWLEDGE_REPO_URL}\", \"git_branch\": \"main\", \"git_token\": \"${GH_TOKEN}\", \"git_auto_push\": true}" \
+                -d "{\"name\": \"${PROJECT}\", \"git_repo_url\": \"${KNOWLEDGE_REPO_URL}\", \"git_branch\": \"main\", \"git_token\": \"${GIT_TOKEN}\", \"git_provider\": \"${GIT_PROVIDER}\", \"git_username\": \"${GIT_USERNAME}\", \"git_auto_push\": true}" \
                 ${HOST_WEB_URL}/api/projects 2>/dev/null || true)
             if echo "$REG_RESULT" | grep -q '"success"'; then
                 ok "Project '${PROJECT}' registered with running Flaiwheel (${RUNNING_FW})"
@@ -1462,11 +1607,9 @@ else
         fi
 
         BUILD_DIR=$(mktemp -d)
-        GH_TOKEN_FOR_CLONE=$(gh auth token 2>/dev/null || true)
-
-        CLONE_URL=$(echo "$FLAIWHEEL_REPO" | sed "s|https://|https://${GH_TOKEN_FOR_CLONE}@|")
+        CLONE_URL="$FLAIWHEEL_REPO"
         git clone --depth 1 "$CLONE_URL" "$BUILD_DIR" 2>/dev/null || \
-            fail "Could not clone Flaiwheel repo. Check your gh permissions for dl4rce/flaiwheel."
+            fail "Could not clone Flaiwheel repo. Check network access to the public dl4rce/flaiwheel repository."
 
         docker build -t "$IMAGE_NAME" \
             --build-arg "FLAIWHEEL_VERSION=${_FW_VERSION}" \
@@ -1551,6 +1694,11 @@ else
         local repo_url="${1:-$KNOWLEDGE_REPO_URL}"
         local auto_push="${2:-true}"
         local webhook_secret="${3:-}"
+        # An explicit empty old token must stay empty, not fall back to the
+        # newly selected project's credentials (possibly another provider).
+        local git_token="${4-$GIT_TOKEN}"
+        local git_provider="${5-$GIT_PROVIDER}"
+        local git_username="${6-$GIT_USERNAME}"
 
         # Re-apply every preserved MCP_* setting from the previous container,
         # then the explicit values below override where they apply.
@@ -1579,7 +1727,9 @@ else
             -p "${WEB_BIND}:${WEB_PORT}:8080" \
             -p "${SSE_BIND}:${SSE_PORT}:8081" \
             -e MCP_GIT_REPO_URL="$repo_url" \
-            -e MCP_GIT_TOKEN="$GH_TOKEN" \
+            -e MCP_GIT_TOKEN="$git_token" \
+            -e MCP_GIT_PROVIDER="$git_provider" \
+            -e MCP_GIT_USERNAME="$git_username" \
             -e MCP_GIT_AUTO_PUSH="$auto_push" \
             -e MCP_EMBEDDING_MODEL="${EMBEDDING_MODEL:-all-MiniLM-L12-v2}" \
             $carried_env \
@@ -1620,7 +1770,10 @@ else
         start_container \
             "${OLD_REPO_URL:-$KNOWLEDGE_REPO_URL}" \
             "${OLD_AUTO_PUSH:-true}" \
-            "${OLD_WEBHOOK_SECRET:-}"
+            "${OLD_WEBHOOK_SECRET:-}" \
+            "${OLD_GIT_TOKEN:-}" \
+            "${OLD_GIT_PROVIDER:-auto}" \
+            "${OLD_GIT_USERNAME:-}"
         ok "Container recreated with latest version"
 
     else
@@ -1701,7 +1854,7 @@ else
             else
                 _REG=$(curl -sf -X POST -u "admin:${ADMIN_PASS}" \
                     -H "Content-Type: application/json" \
-                    -d "{\"name\": \"${PROJECT}\", \"git_repo_url\": \"${KNOWLEDGE_REPO_URL}\", \"git_branch\": \"main\", \"git_token\": \"${GH_TOKEN}\", \"git_auto_push\": true}" \
+                    -d "{\"name\": \"${PROJECT}\", \"git_repo_url\": \"${KNOWLEDGE_REPO_URL}\", \"git_branch\": \"main\", \"git_token\": \"${GIT_TOKEN}\", \"git_provider\": \"${GIT_PROVIDER}\", \"git_username\": \"${GIT_USERNAME}\", \"git_auto_push\": true}" \
                     ${HOST_WEB_URL}/api/projects 2>/dev/null || true)
                 if echo "$_REG" | grep -q '"success"'; then
                     ok "Project '${PROJECT}' re-registered (was missing from registry)"
@@ -2733,7 +2886,7 @@ if [ "$FAST_PATH" = true ]; then
     echo ""
     echo -e "  ${BOLD}Container:${NC}     ${GREEN}${CONTAINER_NAME}${NC} (already running)"
     echo -e "  ${BOLD}This project:${NC}  ${GREEN}${PROJECT}${NC} (registered)"
-    echo -e "  ${BOLD}Knowledge:${NC}     ${GREEN}https://github.com/${OWNER}/${KNOWLEDGE_REPO}${NC}"
+    echo -e "  ${BOLD}Knowledge:${NC}     ${GREEN}${GIT_BASE_URL}/${OWNER}/${KNOWLEDGE_REPO}${NC}"
     echo -e "  ${BOLD}Config:${NC}        ${GREEN}.cursor/mcp.json${NC} + ${GREEN}.mcp.json${NC} + ${GREEN}.vscode/mcp.json${NC} + ${GREEN}.cursor/rules/flaiwheel.mdc${NC} + ${GREEN}AGENTS.md${NC} + ${GREEN}CLAUDE.md${NC}"
     echo ""
     _STEP=0
@@ -2786,7 +2939,7 @@ else
     echo -e "${BOLD}╚══════════════════════════════════════════════╝${NC}"
     echo ""
     echo -e "  ${BOLD}What was created:${NC}"
-    echo -e "    Knowledge repo:  ${GREEN}https://github.com/${OWNER}/${KNOWLEDGE_REPO}${NC}"
+    echo -e "    Knowledge repo:  ${GREEN}${GIT_BASE_URL}/${OWNER}/${KNOWLEDGE_REPO}${NC}"
     echo -e "    Container:       ${GREEN}${CONTAINER_NAME}${NC}"
     echo -e "    Cursor config:   ${GREEN}.cursor/mcp.json${NC} + ${GREEN}.cursor/rules/flaiwheel.mdc${NC}"
     echo -e "    Claude Desktop:  ${GREEN}~/Library/Application Support/Claude/claude_desktop_config.json${NC}"
