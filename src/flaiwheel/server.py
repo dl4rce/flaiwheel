@@ -15,6 +15,7 @@ import re
 import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Literal
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.server.transport_security import TransportSecuritySettings
 from . import __version__
@@ -24,6 +25,7 @@ from .bootstrap import (
     format_classification_report,
     format_report,
 )
+from .bugfix_sharing import LocalSearchError, MAX_TOP_K
 from .code_analyzer import CodebaseAnalyzer, format_codebase_report
 from .config import Config
 from .frontmatter import RELATION_KEYS, emit as emit_frontmatter, parse_file
@@ -480,18 +482,22 @@ def create_mcp_server(
         return _search_notice(historical) + "\n".join(output) + _nudge(ctx.name)
 
     @mcp.tool()
-    def search_bugfixes(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None, historical: bool = False) -> str:
+    def search_bugfixes(query: str, top_k: int = 5, project: str = "", mcp_ctx: Context = None, historical: bool = False, scope: Literal["configured", "local"] = "configured") -> str:
         """Search only bugfix summaries for similar past problems. Read-only, no side effects.
 
         Prefer this over search_docs() when debugging — it filters to bugfix
         documents only, surfacing root causes and solutions faster.
         Use search_docs() for broader queries that span all doc types.
+        Configured scope includes only directly granted, opted-in bugfix sources
+        within a trusted organization; sharing policy is not an access-control boundary.
+        Neither scope nor an explicit destination changes the active write project.
 
         Args:
             query: Description of the current problem or error message
-            top_k: Number of results (default: 5)
-            historical: Include non-current knowledge (default: False)
-            project: Target project name (optional)
+            top_k: Number of results (integer 1–50, default: 5)
+            historical: Include non-current local knowledge; requires scope='local'
+            project: Destination project name (optional, defaults to active project)
+            scope: 'configured' uses sharing policy; 'local' narrows to destination only
 
         Returns:
             Ranked bugfix chunks showing root cause, solution, and lessons
@@ -501,23 +507,47 @@ def create_mcp_server(
         ctx, err = _ctx(project or None, mcp_ctx)
         if not ctx:
             return err
+        if type(top_k) is not int or not 1 <= top_k <= MAX_TOP_K:
+            return f"Error: top_k must be an integer from 1 to {MAX_TOP_K}."
+        if historical and scope != "local":
+            return "Error: historical bugfix search requires explicit scope='local'; configured history is unsupported."
         _telem(ctx.name, "search_bugfixes")
 
-        results = ctx.indexer.search(query, top_k=top_k, type_filter="bugfix", **({"historical": True} if historical else {}))
+        notices = []
+        try:
+            if historical:
+                results = [dict(r, source_project=ctx.name, sharing="local") for r in
+                           ctx.indexer.search(query, top_k=top_k, type_filter="bugfix", historical=True)]
+            else:
+                shared = registry.bugfix_sharing.search(
+                    ctx.name, query, top_k=top_k, local_only=scope == "local")
+                results = shared.results
+                if shared.errors:
+                    notices.append("Warning: Partial bugfix results; shared source search failed for: "
+                                   + json.dumps([error.source_project for error in shared.errors]) + ".")
+                if shared.warnings:
+                    notices.append("Warning: Bugfix sharing policy is invalid or unreadable; sharing is disabled.")
+        except LocalSearchError:
+            return "Error: Local bugfix search failed; no shared fallback was attempted."
+        except Exception:
+            return "Error: Bugfix search failed; no fallback was attempted."
+
         ctx.health.record_search("search_bugfixes", bool(results))
         _record_search_result(ctx.name, "search_bugfixes", bool(results), len(results))
-
+        output = notices
         if not results:
-            return _search_notice(historical) + (
+            output.append(
                 "No similar bugfixes found - this might be a new problem. "
                 "Don't forget to call write_bugfix_summary() after fixing!"
-            ) + _nudge(ctx.name)
-
-        output = [f"Found {len(results)} similar bugfixes\n"]
+            )
+        else:
+            output.append(f"Found {len(results)} similar bugfixes\n")
         for r in results:
             loc = f"{r['source']}:{r['line_start']}-{r['line_end']}" if r.get("line_start") else r["source"]
+            provenance = json.dumps({"source_project": r["source_project"], "sharing": r["sharing"]}, ensure_ascii=False)
             output.append(
                 f"### {loc} (Relevance: {r['relevance']}%)\n\n"
+                f"Source project: {provenance}\n\n"
                 f"{_source_labels(r)}\n\n{r['text']}\n\n---"
             )
         return _search_notice(historical) + "\n".join(output) + _nudge(ctx.name)

@@ -7,6 +7,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.20.0] — 2026-12-01 — Shared bugfix knowledge and brand UI
+
+### Added
+
+- Disabled-by-default directional bugfix sharing with explicit source opt-ins, administrator matrix, revision-guarded saves and persisted grant pruning on project removal.
+- Source-project/local-shared provenance, bounded rank fusion, partial-result warnings and local-only overrides for bugfix search. Historical bugfix retrieval requires explicit local scope.
+- Responsive brand-aligned local admin styling and navigation, accessible matrix controls and locally served assets without new frontend dependencies.
+
+### Boundaries
+
+- Ordinary document/type searches, active project and write targets remain unchanged; no transitive sharing or repository copying. This is trusted-organization reuse, not tenant isolation.
+- Lifecycle filtering applies to shared results. Invalid policy disables sharing with warning; stale saves cannot silently restore revoked grants.
+
 ## [3.19.0] — 2026-12-01 — Local knowledge lifecycle
 
 ### Added

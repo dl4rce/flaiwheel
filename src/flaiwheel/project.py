@@ -18,6 +18,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from .bugfix_sharing import BugfixSharing
 from .config import Config
 from .git_auth import GitProvider, repository_host, repository_origin
 from .logutil import diag
@@ -110,6 +111,20 @@ class ProjectRegistry:
         self._embedding_fn = embedding_fn
         self._projects: dict[str, ProjectContext] = {}
         self._lock = threading.Lock()
+        self._bugfix_sharing: BugfixSharing | None = None
+        self._bugfix_sharing_lock = threading.Lock()
+
+    @property
+    def bugfix_sharing(self) -> BugfixSharing:
+        """Share one policy service, first accessed after projects are registered."""
+        with self._bugfix_sharing_lock:
+            if self._bugfix_sharing is None:
+                # Construction validates persisted names via all(), which takes _lock.
+                self._bugfix_sharing = BugfixSharing(
+                    self,
+                    Path(self._global_config.vectorstore_path).parent / "bugfix-sharing.json",
+                )
+            return self._bugfix_sharing
 
     @property
     def global_config(self) -> Config:
@@ -192,10 +207,17 @@ class ProjectRegistry:
         return ctx
 
     def remove(self, name: str) -> bool:
-        with self._lock:
-            ctx = self._projects.pop(name, None)
-        if ctx is None:
+        if self.get(name) is None:
             return False
+        sharing = self.bugfix_sharing
+        # Match search/save ordering: policy first, then registry identities.
+        with sharing._lock:
+            with self._lock:
+                ctx = self._projects.get(name)
+                if ctx is None:
+                    return False
+                sharing.prune_project(name)
+                del self._projects[name]
         ctx.watcher.stop()
         return True
 

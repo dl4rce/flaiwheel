@@ -8,6 +8,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0a0f'/%3E%3Ctext x='32' y='47' text-anchor='middle' font-family='sans-serif' font-size='44' font-weight='700' fill='%23ff00ff'%3EF%3C/text%3E%3C/svg%3E">
     <title>Flaiwheel – Admin</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -211,16 +212,30 @@
         }
         .tab-btn.active { background: var(--accent); color: white; }
     </style>
+    <link rel="stylesheet" href="/brand.css">
+    <style>
+        .skip-nav { position: absolute; left: -10000px; }
+        .skip-nav:focus { position: static; }
+        .page-nav { display: flex; flex-wrap: wrap; gap: 20px; margin-bottom: 24px; }
+    </style>
 </head>
 <body>
+    <a class="skip-nav" href="#overview">Skip to overview</a>
     <div class="container">
-        <header>
+        <header id="overview" tabindex="-1">
             <span class="logo">&#128269;</span>
             <div>
                 <h1>Flaiwheel</h1>
                 <div class="subtitle">Flywheel with AI, for AI – self-improving knowledge base</div>
             </div>
         </header>
+
+        <nav class="page-nav" aria-label="Page sections">
+            <a href="#overview">Overview</a>
+            <a href="#knowledge-health">Knowledge Health</a>
+            <a href="#bugfix-sharing-panel">Sharing</a>
+            <a href="#connection">Connection</a>
+        </nav>
 
         <!-- Project Selector -->
         <div class="card" style="margin-bottom: 24px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
@@ -528,7 +543,7 @@
                               border:1px solid var(--border); border-radius:8px;
                               color:var(--text); font-size:15px;"
                        onkeypress="if(event.key==='Enter') testSearch()">
-                <select id="search-type"
+                <select id="search-type" onchange="updateSearchHistoryWarning()"
                         style="padding:12px; background:var(--bg-input);
                                border:1px solid var(--border); border-radius:8px; color:var(--text);">
                     <option value="">All types</option>
@@ -543,11 +558,16 @@
             <label style="display:block; margin-top:12px;">
                 <input type="checkbox" id="search-historical" onchange="updateSearchHistoryWarning()"> Include historical knowledge
             </label>
+            <label style="display:block; margin-top:12px;">
+                <input type="checkbox" id="search-local-only" onchange="updateSearchHistoryWarning()" aria-describedby="search-local-help"> Local-only bugfix search
+            </label>
+            <p id="search-local-help" class="hint">Bugfix searches include explicitly shared sources by default. Local-only searches only the selected project. Historical bugfix search requires this explicit local scope.</p>
             <p id="search-history-warning" role="status" hidden style="color:var(--warning);">Historical results may be outdated, superseded, or unverified. Do not treat them as current guidance.</p>
             <div id="search-results" style="margin-top:16px;"></div>
         </div>
 
-        <!-- KNOWLEDGE_PANEL -->
+        <div id="knowledge-health"><!-- KNOWLEDGE_PANEL --></div>
+        <!-- SHARING_PANEL -->
 
         <!-- Knowledge Quality -->
         <div class="card" style="margin-bottom: 24px;">
@@ -608,7 +628,7 @@
         <div class="grid">
             <!-- Connection Config -->
             <div class="card">
-                <h2><span class="icon">&#128279;</span> Client Configuration</h2>
+                <h2 id="connection"><span class="icon">&#128279;</span> Client Configuration</h2>
                 <p style="color:var(--text-dim); font-size:14px; margin-bottom:12px;">
                     Copy the matching config into your client:
                 </p>
@@ -707,6 +727,20 @@
     let currentProject = '';
     let allProjects = [];
     let knowledgePanelProject = null;
+    let sharingPanelProject = null;
+
+    function refreshSharingPanel() {
+        if (!window.loadBugfixSharingPanel || sharingPanelProject === currentProject) return;
+        var panel = document.getElementById('bugfix-sharing-panel');
+        var save = document.getElementById('bugfix-sharing-save');
+        if (sharingPanelProject !== null && (!save.disabled || panel.getAttribute('aria-busy') === 'true')) {
+            document.getElementById('bugfix-sharing-status').textContent =
+                'Project selection changed. Global sharing edits or an in-flight request were preserved. The scope preview remains for the previous project; explicitly reload to discard edits and preview the selected project.';
+            return;
+        }
+        sharingPanelProject = currentProject;
+        window.loadBugfixSharingPanel();
+    }
 
     function refreshKnowledgeProject() {
         if (window.loadKnowledgePanel && knowledgePanelProject !== currentProject) {
@@ -746,12 +780,14 @@
         }
         if (currentProject) sel.value = currentProject;
         refreshKnowledgeProject();
+        refreshSharingPanel();
         document.getElementById('btn-remove-project').style.display = allProjects.length > 1 ? 'inline-flex' : 'none';
     }
 
     function switchProject() {
         currentProject = document.getElementById('project-selector').value;
         refreshKnowledgeProject();
+        refreshSharingPanel();
         loadConfig();
         loadStats();
         loadHealth();
@@ -1152,16 +1188,33 @@
 
         var body = { query: query, top_k: 5, type_filter: typeFilter };
         if (document.getElementById('search-historical').checked) body.historical = true;
+        body.local_only = document.getElementById('search-local-only').checked;
         updateSearchHistoryWarning();
+        if (typeFilter === 'bugfix' && body.historical && !body.local_only) {
+            container.textContent = 'Select local-only bugfix search to include historical knowledge.';
+            return;
+        }
         var data = await api('POST', '/search' + projectParam(), body);
         if (!data) { container.innerHTML = ''; return; }
 
+        container.replaceChildren();
+        (data.warnings || []).forEach(function(warning) {
+            var notice = document.createElement('p');
+            notice.textContent = warning;
+            container.appendChild(notice);
+        });
+        (data.errors || []).forEach(function(error) {
+            var notice = document.createElement('p');
+            notice.textContent = (error.source_project || 'Source') + ': ' + (error.message || error.error || 'Search unavailable');
+            container.appendChild(notice);
+        });
         if (!data.results || data.results.length === 0) {
-            container.innerHTML = '<p style="color:var(--text-dim); padding:16px;">No results found.</p>';
+            var empty = document.createElement('p');
+            empty.textContent = data.detail || 'No results found.';
+            container.appendChild(empty);
             return;
         }
 
-        container.replaceChildren();
         data.results.forEach(function(r) {
             var card = document.createElement('div');
             card.className = 'search-result';
@@ -1172,6 +1225,7 @@
                 card.appendChild(node);
             }
             line('meta', (r.source || '') + ' > ' + (r.heading || '') + ' — ' + r.relevance + '%');
+            if (r.source_project) line('meta', 'Project: ' + r.source_project + ' — ' + (r.sharing || 'local'));
             line('heading', (r.type || '') + ' — ' + r.char_count + ' chars');
             if (r.lifecycle || r.verification || (r.warnings || []).length) {
                 line('meta', [r.lifecycle, r.verification, ...(r.warnings || [])].filter(Boolean).join(' • '));
@@ -1491,5 +1545,6 @@
 
     </script>
     <script src="/knowledge-panel.js"></script>
+    <script src="/sharing-panel.js"></script>
 </body>
 </html>

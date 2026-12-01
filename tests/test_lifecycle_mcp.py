@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from flaiwheel.bugfix_sharing import BugfixSharing
 from flaiwheel.config import Config
 from flaiwheel.knowledge_lifecycle import AuthenticatedHuman, KnowledgeLifecycle
 from flaiwheel.server import create_mcp_server
@@ -28,6 +29,7 @@ def env(tmp_path):
     registry.get.side_effect = lambda name: ctx if name == "dummy" else None
     registry.resolve.side_effect = lambda name: ctx if name in (None, "dummy") else None
     registry.names.return_value = ["dummy"]
+    registry.bugfix_sharing = BugfixSharing(registry, tmp_path / "sharing.json")
     return create_mcp_server(cfg, registry), ctx, KnowledgeLifecycle(docs)
 
 
@@ -60,7 +62,8 @@ def test_search_history_opt_in_and_review_labels(env, name, arguments, type_filt
                     warnings=["Review required"], reasons=["Changed"], proposals=[{"reason": "Check"}])]
 
     env[1].indexer.search.side_effect = search
-    output = call(env, name, query="guide", historical=historical, **arguments)
+    scope = {"scope": "local"} if name == "search_bugfixes" and historical else {}
+    output = call(env, name, query="guide", historical=historical, **arguments, **scope)
     expected = {"top_k": 5, **({"type_filter": type_filter} if type_filter else {}),
                 **({"historical": True} if historical else {})}
     env[1].indexer.search.assert_called_once_with("guide", **expected)
