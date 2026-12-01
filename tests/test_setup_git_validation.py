@@ -74,6 +74,7 @@ def make_server(tmp_path, remote="https://example.invalid/repo", auto_push=True,
     cfg = Config(vectorstore_path=str(tmp_path / "data"))
     ctx = SimpleNamespace(
         name="new", indexer=SimpleNamespace(stats={"total_chunks": 0}),
+        watcher=SimpleNamespace(_git_env=lambda: {}),
         merged_config=SimpleNamespace(docs_path=str(tmp_path / "repo"), git_repo_url=remote,
                                       git_branch="main", git_auto_push=auto_push),
     )
@@ -92,7 +93,7 @@ def call_setup(mcp, **kwargs):
 @pytest.mark.parametrize("failure", ["Git push dry-run check failed; auto-push may fail.", RuntimeError("secret")])
 def test_setup_retains_project_and_warns(tmp_path, monkeypatch, failure):
     mcp, registry = make_server(tmp_path)
-    def validate(*args):
+    def validate(*args, **kwargs):
         if isinstance(failure, Exception):
             raise failure
         return failure

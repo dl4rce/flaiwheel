@@ -26,6 +26,7 @@ from .auth import AuthManager
 from .bootstrap import KnowledgeBootstrap
 from .config import LOCAL_MODELS, RERANKER_MODELS, Config
 from .health import PUSH_FAILURE_THRESHOLD, ZombieMonitor
+from .git_auth import GitProvider
 from .project import ProjectConfig, ProjectContext, ProjectRegistry, merge_config
 
 
@@ -52,6 +53,8 @@ class ProjectConfigUpdate(BaseModel):
     git_sync_interval: Optional[int] = None
     git_docs_subpath: Optional[str] = None
     git_token: Optional[str] = None
+    git_provider: Optional[GitProvider] = None
+    git_username: Optional[str] = None
     git_auto_push: Optional[bool] = None
     display_name: Optional[str] = None
 
@@ -62,6 +65,8 @@ class AddProjectRequest(BaseModel):
     git_repo_url: str = ""
     git_branch: str = "main"
     git_token: str = ""
+    git_provider: GitProvider = "auto"
+    git_username: str = ""
     git_docs_subpath: str = ""
     git_auto_push: bool = True
     git_sync_interval: int = 300
@@ -284,6 +289,8 @@ def create_web_app(
             git_repo_url=req.git_repo_url,
             git_branch=req.git_branch,
             git_token=req.git_token,
+            git_provider=req.git_provider,
+            git_username=req.git_username,
             git_docs_subpath=req.git_docs_subpath,
             git_auto_push=req.git_auto_push,
             git_sync_interval=req.git_sync_interval,
@@ -395,6 +402,7 @@ def create_web_app(
 
         ctx.merged_config = merge_config(global_config, ctx.project_config)
         ctx.indexer.config = ctx.merged_config
+        ctx.watcher.config = ctx.merged_config
         registry.save()
 
         return {"status": "success", "message": f"Project '{name}' config saved"}

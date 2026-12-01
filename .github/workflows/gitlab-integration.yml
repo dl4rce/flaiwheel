@@ -1,0 +1,23 @@
+name: GitLab integration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gitlab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --extra full --extra dev
+      - name: Run disposable GitLab regression
+        env:
+          FLAIWHEEL_GITLAB_INTEGRATION: "1"
+        run: uv run pytest tests/integration/test_gitlab.py -q -s --tb=short

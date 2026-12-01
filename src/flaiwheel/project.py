@@ -19,6 +19,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from .config import Config
+from .git_auth import GitProvider, repository_host, repository_origin
 from .logutil import diag
 from .health import HealthTracker
 from .indexer import DocsIndexer
@@ -41,6 +42,8 @@ class ProjectConfig(BaseModel):
     git_repo_url: str = ""
     git_branch: str = "main"
     git_token: str = ""
+    git_provider: GitProvider = "auto"
+    git_username: str = ""
     git_docs_subpath: str = ""
     git_auto_push: bool = True
     git_sync_interval: int = 300
@@ -83,7 +86,14 @@ def merge_config(global_config: Config, project: ProjectConfig) -> Config:
     merged.docs_path = project.docs_path
     merged.git_repo_url = project.git_repo_url
     merged.git_branch = project.git_branch
-    merged.git_token = project.git_token or global_config.git_token
+    same_host = bool(repository_host(project.git_repo_url)) and (
+        repository_origin(project.git_repo_url) == repository_origin(global_config.git_repo_url)
+    )
+    merged.git_token = project.git_token or (global_config.git_token if same_host else "")
+    merged.git_provider = project.git_provider
+    if merged.git_provider == "auto" and same_host:
+        merged.git_provider = global_config.git_provider
+    merged.git_username = project.git_username or (global_config.git_username if same_host else "")
     merged.git_sync_interval = project.git_sync_interval
     merged.git_auto_push = project.git_auto_push
     merged.git_commit_prefix = project.git_commit_prefix
@@ -244,6 +254,8 @@ class ProjectRegistry:
                 git_repo_url=gc.git_repo_url,
                 git_branch=gc.git_branch,
                 git_token=gc.git_token,
+                git_provider=gc.git_provider,
+                git_username=gc.git_username,
                 git_docs_subpath=gc.git_docs_subpath,
                 git_auto_push=gc.git_auto_push,
                 git_sync_interval=gc.git_sync_interval,

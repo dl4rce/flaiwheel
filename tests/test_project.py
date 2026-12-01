@@ -103,7 +103,18 @@ class TestMergeConfig:
         assert merged.docs_path == pc.docs_path
         assert merged.git_repo_url == "https://alpha.git"
         assert merged.git_branch == "develop"
-        assert merged.git_token == "global_token"
+        assert merged.git_token == ""
+
+    def test_global_credentials_are_scoped_to_same_host(self):
+        gc = Config(git_repo_url="https://git.company.test/team/a.git", git_token="global", git_provider="gitlab")
+        same = merge_config(gc, ProjectConfig(name="a", git_repo_url="https://git.company.test/team/b.git"))
+        other = merge_config(gc, ProjectConfig(name="b", git_repo_url="https://github.com/team/c.git"))
+        assert same.git_token == "global"
+        assert same.git_provider == "gitlab"
+        assert other.git_token == ""
+        assert other.git_provider == "auto"
+        port = merge_config(gc, ProjectConfig(name="port", git_repo_url="https://git.company.test:8443/team/c.git"))
+        assert port.git_token == ""
 
     def test_project_token_takes_precedence(self):
         gc = Config(git_token="global")

@@ -28,6 +28,7 @@ from .code_analyzer import CodebaseAnalyzer, format_codebase_report
 from .config import Config
 from .frontmatter import RELATION_KEYS, emit as emit_frontmatter, parse_file
 from .git_validation import validate_git_remote
+from .git_auth import GitProvider
 from .indexer import _iter_docs
 from .project import ProjectConfig, ProjectRegistry, ProjectContext
 from .telemetry import TelemetryStore
@@ -1411,6 +1412,8 @@ def create_mcp_server(
         display_name: str = "",
         git_auto_push: bool = True,
         git_sync_interval: int = 300,
+        git_provider: GitProvider = "auto",
+        git_username: str = "",
         mcp_ctx: Context = None,
     ) -> str:
         """Register and initialise a new project in Flaiwheel.
@@ -1431,6 +1434,8 @@ def create_mcp_server(
             display_name: Human-readable label shown in the Web UI (optional)
             git_auto_push: Auto-commit and push write_*() docs to git (default: True)
             git_sync_interval: Background git pull interval in seconds (default: 300)
+            git_provider: auto, github, or gitlab; select gitlab for self-managed hosts.
+            git_username: Optional HTTPS username (e.g. a GitLab deploy-token username).
 
         Returns:
             Project name, chunk count, active-project confirmation, and next steps.
@@ -1451,6 +1456,8 @@ def create_mcp_server(
             git_branch=git_branch,
             git_auto_push=git_auto_push,
             git_sync_interval=git_sync_interval,
+            git_provider=git_provider,
+            git_username=git_username,
         )
         try:
             ctx = registry.setup_new_project(pc)
@@ -1467,7 +1474,8 @@ def create_mcp_server(
         if ctx.merged_config.git_auto_push and ctx.merged_config.git_repo_url:
             try:
                 validation_error = validate_git_remote(
-                    ctx.merged_config.docs_path, ctx.merged_config.git_branch
+                    ctx.merged_config.docs_path, ctx.merged_config.git_branch,
+                    git_env=ctx.watcher._git_env(),
                 )
             except Exception:
                 validation_error = "Git remote validation could not complete; auto-push may fail."

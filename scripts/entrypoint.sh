@@ -70,16 +70,20 @@ if [ -n "${MCP_GIT_REPO_URL}" ] && [ -n "${PROJ_NAME}" ]; then
         echo ""
         echo "Cloning ${MCP_GIT_REPO_URL} -> ${CLONE_TARGET} (branch: ${MCP_GIT_BRANCH:-main})..."
 
-        CLONE_URL="${MCP_GIT_REPO_URL}"
-        if [ -n "${MCP_GIT_TOKEN}" ]; then
-            CLONE_URL=$(echo "${CLONE_URL}" | sed "s|https://|https://${MCP_GIT_TOKEN}@|")
-        fi
-
         mkdir -p /docs
-        git clone \
-            --branch "${MCP_GIT_BRANCH:-main}" \
-            --single-branch \
-            "${CLONE_URL}" "${CLONE_TARGET}"
+        python - "${CLONE_TARGET}" <<'PY'
+import os
+import subprocess
+import sys
+from flaiwheel.git_auth import git_environment
+
+url = os.environ["MCP_GIT_REPO_URL"]
+env = git_environment(url, os.environ.get("MCP_GIT_TOKEN", ""),
+                      os.environ.get("MCP_GIT_PROVIDER", "auto"),
+                      os.environ.get("MCP_GIT_USERNAME", ""))
+subprocess.run(["git", "clone", "--branch", os.environ.get("MCP_GIT_BRANCH", "main"),
+                "--single-branch", url, sys.argv[1]], check=True, env=env)
+PY
 
         echo "Clone complete"
     fi
