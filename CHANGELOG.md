@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.21.1] — 2026-12-01 — Upgrade provenance repair
+
+### Fixed
+
+- Deduplicate unchanged-document provenance updates by chunk ID before Chroma metadata refresh. Repeated identical sections in legacy documents no longer cause duplicate-ID warnings; source content and existing embeddings remain unchanged.
+
 ## [3.21.0] — 2026-12-01 — Structured temporal facts
 
 ### Added

@@ -666,14 +666,14 @@ class DocsIndexer:
                 if old_hashes.get(rel_path) != content_hash:
                     changed_chunks.extend(chunks)
                 else:
-                    provenance_updates = [chunk for chunk in chunks if any(
+                    provenance_updates = {chunk["id"]: chunk for chunk in chunks if any(
                         existing_provenance.get(chunk["id"], {}).get(key) != chunk["metadata"].get(key)
                         for key in ("document_revision", "source_revision", "source_present", "type")
-                    )]
+                    )}
                     if provenance_updates:
                         self.collection.update(
-                            ids=[chunk["id"] for chunk in provenance_updates],
-                            metadatas=[chunk["metadata"] for chunk in provenance_updates],
+                            ids=list(provenance_updates),
+                            metadatas=[chunk["metadata"] for chunk in provenance_updates.values()],
                         )
                     skipped += 1
             except Exception as e:

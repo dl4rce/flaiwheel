@@ -261,6 +261,47 @@ def test_deleted_legacy_source_requires_historical_search(indexer):
     assert indexer.search("knowledge", historical=True)[0]["source_state"] == "missing"
 
 
+def test_normal_reindex_refreshes_legacy_repeated_chunks_without_reembedding(indexer, monkeypatch):
+    source = "architecture/repeated.md"
+    path = Path(indexer.config.docs_path) / source
+    repeated = "# Repeated knowledge\n\nIdentical knowledge sections must refresh legacy provenance without reembedding.\n\n"
+    content = repeated * 3 + "# Distinct knowledge\n\nA distinct section must also receive the refreshed provenance metadata.\n"
+    path.write_text(content)
+    monkeypatch.setattr("flaiwheel.indexer._iter_docs", lambda root: iter([path]))
+    chunks = indexer.chunk_markdown(content, source)
+    expected = {chunk["id"]: chunk["metadata"] for chunk in chunks}
+    assert len(chunks) > len(expected) > 1
+    indexer.index_all()
+    stored = indexer.collection.get()
+    legacy_metadata = [{k: v for k, v in meta.items()
+                        if k not in {"document_revision", "source_revision", "source_present"}}
+                       for meta in stored["metadatas"]]
+    # Chroma updates merge metadata, so replace records to simulate a legacy index.
+    indexer.collection.delete(ids=stored["ids"])
+    indexer.collection.upsert(ids=stored["ids"], documents=stored["documents"], metadatas=legacy_metadata)
+    original_update = indexer.collection.update
+    updates = []
+    upserts = []
+    embeddings = []
+
+    def update(**kwargs):
+        updates.append(kwargs)
+        return original_update(**kwargs)
+
+    monkeypatch.setattr(indexer.collection, "update", update)
+    monkeypatch.setattr(indexer.collection, "upsert", lambda **kwargs: upserts.append(kwargs))
+    monkeypatch.setattr(LocalEmbedding, "__call__", lambda self, input: embeddings.append(input) or [])
+    result = indexer.index_all()
+
+    assert result["chunks_upserted"] == 0
+    assert upserts == []
+    assert embeddings == []
+    assert len(updates) == 1
+    assert len(updates[0]["ids"]) == len(set(updates[0]["ids"])) == len(expected)
+    refreshed = indexer.collection.get()
+    assert dict(zip(refreshed["ids"], refreshed["metadatas"])) == expected
+
+
 def test_normal_reindex_refreshes_raw_provenance_without_reembedding(indexer, monkeypatch):
     path = Path(indexer.config.docs_path) / "document.html"
     path.write_text("<html><body><h1>Knowledge</h1><p>Knowledge content in an HTML source document used for provenance recovery.</p></body></html>")
