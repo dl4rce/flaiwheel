@@ -49,7 +49,7 @@ Flaiwheel ensures:
 
 It does not replace your AI assistant. **It makes it reliable at scale.**
 
-**📄 [Whitepaper (PDF)](https://flaiwheel.app/flaiwheel_whitepaper_volker_geith_v1.6.pdf)** — Vision, architecture, and design in depth.
+**📄 [Whitepaper v1.8 (PDF)](docs/whitepapers/flaiwheel_whitepaper_volker_geith_v1.8.pdf)** · [Editable source (DOCX)](docs/whitepapers/flaiwheel_whitepaper_volker_geith_v1.8.docx) — A coherent account of local-first architecture, revision-bound review, directional learning, explicit facts and evidence-led impact, aligned with v3.22.0. Earlier editions remain available.
 
 ---
 

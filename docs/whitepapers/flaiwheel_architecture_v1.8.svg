@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1040" viewBox="0 0 900 1040" role="img" aria-labelledby="title desc">
+<title id="title">Flaiwheel: shared service, project-scoped knowledge</title>
+<desc id="desc">Engineers use Web and agents use MCP to reach one self-hosted Docker service. Shared services resolve project-scoped operations. Each project has one canonical Git checkout with Markdown, facts and review events; Chroma and BM25 retrieval state is derived. A destination may read an opted-in source project’s bugfixes only through explicit directional policy. Writes stay local. Git synchronizes to GitHub or GitLab. Operational telemetry and evidence remain separate.</desc>
+<defs><linearGradient id="brand"><stop stop-color="#ff00ff"/><stop offset=".52" stop-color="#9655ee"/><stop offset="1" stop-color="#ff6600"/></linearGradient>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#7135a9"/></marker>
+<marker id="greyarrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#6a6276"/></marker></defs>
+<rect width="900" height="1040" fill="white"/>
+<text x="32" y="34" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#171321" text-anchor="start">ONE SERVICE. PROJECT-SCOPED KNOWLEDGE.</text>
+<rect x="32" y="49" width="836" height="5" rx="2" fill="url(#brand)"/>
+<rect x="32" y="76" width="396" height="98" rx="12" fill="#f8f2fd" stroke="#cbbbdc" stroke-width="2"/>
+<text x="52" y="106" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#171321" text-anchor="start">ENGINEERS · WEB / API</text>
+<text x="52" y="135" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Inspect · administer · review</text>
+<text x="52" y="160" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#6a6276" text-anchor="start">Review: admin Basic only</text>
+<rect x="472" y="76" width="396" height="98" rx="12" fill="#f8f2fd" stroke="#cbbbdc" stroke-width="2"/>
+<text x="492" y="106" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#171321" text-anchor="start">CODING AGENTS · MCP</text>
+<text x="492" y="135" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Search · capture · propose</text>
+<text x="492" y="160" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#6a6276" text-anchor="start">No MCP review decisions</text>
+<path d="M230 174 L230 252" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<path d="M670 174 L670 252" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<text x="450" y="204" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#7135a9" text-anchor="middle">Local: loopback HTTP</text>
+<text x="450" y="231" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#7135a9" text-anchor="middle">Remote: HTTPS + bearer</text>
+<rect x="16" y="252" width="868" height="640" rx="18" fill="#ffffff" stroke="#7135a9" stroke-width="2"/>
+<text x="40" y="285" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#7135a9" text-anchor="start">SELF-HOSTED DOCKER SERVICE</text>
+<rect x="40" y="303" width="820" height="124" rx="12" fill="#f5f0fa" stroke="#b89bce" stroke-width="2"/>
+<text x="60" y="334" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#171321" text-anchor="start">WEB + MCP · SHARED SERVICES</text>
+<text x="60" y="363" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Registry · writes / validation · lifecycle / facts / relations</text>
+<text x="60" y="389" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Git watchers · one embedding model · search orchestration</text>
+<text x="60" y="414" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#6a6276" text-anchor="start">Explicit sharing policy · writes stay in the selected project</text>
+<path d="M230 427 L230 491" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M670 427 L670 491" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="450" y="454" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#7135a9" text-anchor="middle">A MAY READ B BUGFIXES</text>
+<path d="M580 473 L320 473" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<rect x="40" y="491" width="396" height="286" rx="12" fill="#ffffff" stroke="#cbbbdc" stroke-width="2"/>
+<rect x="464" y="491" width="396" height="286" rx="12" fill="#ffffff" stroke="#cbbbdc" stroke-width="2"/>
+<text x="58" y="521" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#7135a9" text-anchor="start">PROJECT A</text>
+<rect x="58" y="537" width="360" height="104" rx="10" fill="#f8f2fd" stroke="#cbbbdc" stroke-width="2"/>
+<text x="74" y="565" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#171321" text-anchor="start">CANONICAL · GIT CHECKOUT</text>
+<text x="74" y="594" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Markdown · facts · relations</text>
+<text x="74" y="623" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#373341" text-anchor="start">Revision-bound review events</text>
+<path d="M238 641 L238 685" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<text x="259" y="669" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#7135a9" text-anchor="start">index</text>
+<rect x="58" y="685" width="360" height="74" rx="10" fill="#fff8f1" stroke="#edc8a9" stroke-width="2"/>
+<text x="74" y="713" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#171321" text-anchor="start">DERIVED · REBUILDABLE</text>
+<text x="74" y="742" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Chroma vectors + BM25</text>
+<text x="482" y="521" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#7135a9" text-anchor="start">PROJECT B</text>
+<rect x="482" y="537" width="360" height="104" rx="10" fill="#f8f2fd" stroke="#cbbbdc" stroke-width="2"/>
+<text x="498" y="565" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#171321" text-anchor="start">CANONICAL · GIT CHECKOUT</text>
+<text x="498" y="594" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Markdown · facts · relations</text>
+<text x="498" y="623" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#373341" text-anchor="start">Revision-bound review events</text>
+<path d="M662 641 L662 685" stroke="#7135a9" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<text x="683" y="669" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#7135a9" text-anchor="start">index</text>
+<rect x="482" y="685" width="360" height="74" rx="10" fill="#fff8f1" stroke="#edc8a9" stroke-width="2"/>
+<text x="498" y="713" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#171321" text-anchor="start">DERIVED · REBUILDABLE</text>
+<text x="498" y="742" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="start">Chroma vectors + BM25</text>
+<text x="450" y="811" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#7135a9" text-anchor="middle">Current-source checks → RRF → optional rerank</text>
+<text x="450" y="842" font-family="Arial, sans-serif" font-size="19" font-weight="400" fill="#373341" text-anchor="middle">Results retain project origin, source revision and lifecycle warnings.</text>
+<text x="450" y="873" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#6a6276" text-anchor="middle">Directional read only · no transit, repository copy or write redirect</text>
+<path d="M58 590 L27 590 L27 924 L32 924" stroke="#6a6276" stroke-width="3" stroke-dasharray="9 7" fill="none" marker-start="url(#greyarrow)" marker-end="url(#greyarrow)"/>
+<path d="M842 590 L873 590 L873 924 L868 924" stroke="#6a6276" stroke-width="3" stroke-dasharray="9 7" fill="none" marker-start="url(#greyarrow)" marker-end="url(#greyarrow)"/>
+<rect x="32" y="903" width="836" height="61" rx="10" fill="#f4f3f6" stroke="#bcb7c4" stroke-width="2"/>
+<text x="450" y="928" font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#171321" text-anchor="middle">PROJECT GIT REMOTES · ONE REPOSITORY PER PROJECT</text>
+<text x="450" y="952" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#6a6276" text-anchor="middle">GitHub / GitLab.com / self-managed GitLab · dashed = Git sync</text>
+<rect x="32" y="979" width="836" height="48" rx="10" fill="#f4f3f6" stroke="#bcb7c4" stroke-width="2"/>
+<text x="450" y="999" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#171321" text-anchor="middle">PERSISTENT OPERATIONAL DATA · telemetry / evidence · policy / config</text>
+<text x="450" y="1020" font-family="Arial, sans-serif" font-size="18" font-weight="400" fill="#6a6276" text-anchor="middle">Model cache · TLS / secrets · separate from canonical knowledge</text>
+</svg>
