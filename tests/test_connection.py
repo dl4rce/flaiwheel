@@ -222,8 +222,11 @@ def test_hook_verified_https_bearer_and_no_plaintext_fallback(tmp_path):
         def do_GET(self):
             seen.append(self.headers.get("Authorization"))
             self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(b"ok")
+            self.wfile.flush()
 
         def log_message(self, *args):
             pass
