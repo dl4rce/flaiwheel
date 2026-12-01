@@ -9,13 +9,13 @@
 # This script NEVER blocks a commit. All failures are silent.
 # It only captures Conventional Commit types: fix, feat, refactor, perf, docs
 #
-# No credentials needed: Flaiwheel trusts requests from localhost (127.0.0.1).
+# Local/legacy hooks retain local trust; remote hooks use a private bearer file.
 
 set -euo pipefail
 
 # ── Load local Flaiwheel config ──────────────────────────────────────────────
 # Config is written by install.sh to .cursor/flaiwheel-hook.conf (gitignored).
-# Only FLAIWHEEL_URL and FLAIWHEEL_PROJECT are needed — no password required.
+# Remote hooks additionally use FLAIWHEEL_TOKEN_FILE and optional FLAIWHEEL_CA_FILE.
 PROJECT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 CONF_FILE="${PROJECT_ROOT}/.cursor/flaiwheel-hook.conf"
 
@@ -34,8 +34,45 @@ if [ -z "${FLAIWHEEL_URL:-}" ] || [ -z "${FLAIWHEEL_PROJECT:-}" ]; then
     exit 0
 fi
 
+# Pass bearer configuration over stdin, never in curl argv or a saved config.
+# Missing/insecure secrets or HTTPS trust errors cause a silent no-op, not an
+# unauthenticated retry. The token must be an owner-only regular ASCII file.
+_hook_curl() {
+    local url="$1"
+    shift
+    python3 - "$url" "${FLAIWHEEL_TOKEN_FILE:-}" "${FLAIWHEEL_CA_FILE:-}" <<'CURLCONFIG' | curl -q --config - -sf "$@" 2>/dev/null
+import json, os, stat, sys
+from pathlib import Path
+url, token_file, ca_file = sys.argv[1:]
+lines = ["url = " + json.dumps(url)]
+if token_file:
+    if not url.startswith("https://"):
+        sys.exit(1)
+    path = Path(token_file)
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        sys.exit(1)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+                sys.exit(1)
+            token = stream.read(4097).strip()
+    except OSError:
+        sys.exit(1)
+    if not 32 <= len(token) <= 4096 or not token.isascii() or any(c.isspace() for c in token):
+        sys.exit(1)
+    lines.append("header = " + json.dumps("Authorization: Bearer " + token))
+if ca_file:
+    if not Path(ca_file).is_file():
+        sys.exit(1)
+    lines.append("cacert = " + json.dumps(ca_file))
+print("\n".join(lines))
+CURLCONFIG
+}
+
 # ── Check Flaiwheel is reachable (fail silently if offline) ──────────────────
-if ! curl -sf --connect-timeout 2 "${FLAIWHEEL_URL}/health" > /dev/null 2>&1; then
+if ! _hook_curl "${FLAIWHEEL_URL}/health" --connect-timeout 2 --max-time 4 > /dev/null 2>&1; then
     exit 0
 fi
 
@@ -91,12 +128,11 @@ print(json.dumps(payload))
 " 2>/dev/null)" || exit 0
 
 # ── POST to Flaiwheel REST API ────────────────────────────────────────────────
-# No credentials needed — Flaiwheel trusts requests from 127.0.0.1 (localhost).
-RESPONSE="$(curl -sf \
+# Remote bearer and TLS CA are supplied through stdin-only curl configuration.
+RESPONSE="$(_hook_curl "${FLAIWHEEL_URL}/api/capture-commit?project=${FLAIWHEEL_PROJECT}" \
     --connect-timeout 5 \
     --max-time 15 \
     -X POST \
-    "${FLAIWHEEL_URL}/api/capture-commit?project=${FLAIWHEEL_PROJECT}" \
     -H "Content-Type: application/json" \
     -d "$PAYLOAD" 2>/dev/null)" || exit 0
 

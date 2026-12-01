@@ -85,7 +85,21 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
-## 🚀 What’s New in v3.17.0 — GitLab alongside GitHub
+## 🚀 What’s New in v3.18 — Connection profiles (Unreleased)
+
+- **New installs: press ENTER for local.** Web and MCP use HTTP with Docker host ports published only on `127.0.0.1`.
+- **Remote is explicit:** native HTTPS for both Web and MCP, using a persistent private CA or an operator-supplied full certificate chain and key. No automatic public ACME issuance or Caddy deployment is provided.
+- **Remote authentication:** the same persisted bearer protects every MCP route and Web UI/API routes; Web also accepts administrator Basic authentication. Public `/health` exposes only status, version and zombie count. There is no remote loopback bypass.
+- **Connection guide:** endpoint URLs, public CA download and SHA-256 fingerprint help configure each client. Trust, secret delivery and a successful MCP handshake remain operator tasks, not an automatic readiness claim.
+- **Compatibility:** existing deployments keep their profile and bindings. Raw runtime configurations without a profile remain `legacy`; upgrading does not silently convert them to local or remote.
+
+See [connection profiles and migration](#3b-connection-profiles-and-remote-deployment) before exposing either port.
+
+## Historical release highlights
+
+The sections below describe their respective releases, not current installation defaults. In particular, older HTTP/LAN and MCP-only TLS guidance is superseded by the v3.18 connection profiles above.
+
+## What’s New in v3.17.0 — GitLab alongside GitHub
 
 **Your knowledge. Your Git host. One Flaiwheel.**
 
@@ -362,7 +376,9 @@ bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts
 
 > **WSL2 / Linux note:** Use the `bash <(curl ...)` form above — it avoids `curl: (23)` pipe write errors that occur with `curl | bash` on some WSL2 setups. Never prefix with `sudo`.
 
-**That's it.** The installer automatically:
+**Choose a connection profile:** ENTER selects local HTTP on `127.0.0.1` only. Remote requires explicit TLS and client authentication/trust setup; see [the connection guide](#3b-connection-profiles-and-remote-deployment).
+
+For the default local installation, the installer automatically:
 
 1. Detects your project name and GitHub org from the git remote
 2. Creates a private `<project>-knowledge` repo with the standard folder structure
@@ -385,7 +401,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts
 | **VS Code** | Open project → Command Palette → **MCP: List Servers** → start `flaiwheel` |
 | **Claude (Cowork)** | Skill auto-loads from `.skills/skills/flaiwheel/SKILL.md` — no further action needed |
 
-The installer also sets up a **post-commit git hook** that automatically captures every `fix:`, `feat:`, `refactor:`, `perf:`, and `docs:` commit as a structured knowledge doc — no agent or manual action required.
+The installer also sets up a **post-commit git hook** that automatically captures every `fix:`, `feat:`, `refactor:`, `perf:`, and `docs:` commit as a structured knowledge doc — no agent required. Remote hooks additionally need the private bearer file and verified HTTPS described below.
 
 Once connected, the AI has access to all Flaiwheel tools. If you have existing docs, tell the AI: *"migrate docs"*.
 
@@ -502,14 +518,14 @@ FLAIWHEEL_WEB_BIND=127.0.0.1 FLAIWHEEL_SSE_BIND=127.0.0.1 \
 |----------|---------|---------|
 | `FLAIWHEEL_WEB_PORT` | `8080` | Host port for the Web UI |
 | `FLAIWHEEL_SSE_PORT` | `8081` | Host port for the MCP SSE endpoint |
-| `FLAIWHEEL_WEB_BIND` | `0.0.0.0` | Host bind address for the Web UI |
-| `FLAIWHEEL_SSE_BIND` | `0.0.0.0` | Host bind address for MCP SSE |
+| `FLAIWHEEL_WEB_BIND` | `127.0.0.1` local / `0.0.0.0` new remote | Web host publication; updates preserve existing bindings |
+| `FLAIWHEEL_SSE_BIND` | `127.0.0.1` local / `0.0.0.0` new remote | MCP host publication; local requires `127.0.0.1` |
 | `FLAIWHEEL_AGGRESSIVE_CLEANUP` | `0` | Allow host-wide Docker pruning (`docker image prune -af`, `docker container prune -f`, `systemctl stop docker`) |
 | `FLAIWHEEL_CLIENT_CA_PATH` | `$HOME/.flaiwheel/ca.pem` | Where the installer exports the TLS CA so clients on this host can trust it |
 
 On a **shared** host, leave `FLAIWHEEL_AGGRESSIVE_CLEANUP` unset. Those commands affect every project and container on the machine — `systemctl stop docker` stops *all* containers — so they are off by default and only run when you explicitly opt in.
 
-> **Which ports does the installer change?** `FLAIWHEEL_SSE_PORT` changes the container's published port only. Client config files generated for other tools still reference the default `8081`, so update those yourself if you remap it.
+> **Host ports:** the generated client URLs follow the selected published ports. Container listener ports remain separate. Existing deployments preserve their publications.
 
 ---
 
@@ -541,8 +557,9 @@ docker run --rm --entrypoint sh flaiwheel:latest -c \
 
 docker run -d --init \
   --name flaiwheel \
-  -p 8080:8080 \
-  -p 8081:8081 \
+  -p 127.0.0.1:8080:8080 \
+  -p 127.0.0.1:8081:8081 \
+  -e MCP_CONNECTION_MODE=local \
   -e MCP_GIT_REPO_URL=https://github.com/you/yourproject-knowledge.git \
   -e MCP_GIT_TOKEN=ghp_your_token \
   -v flaiwheel-data:/data \
@@ -556,8 +573,9 @@ docker run -d --init \
 
 Run the service with Docker `--init` (or Compose `init: true`) to reap orphaned
 children. Existing containers must be recreated to enable it. After three failed
-pushes, retries back off exponentially up to one hour; `/health?project=NAME`
-shows the failure count and `next_push_retry_at`. Changes continue to be committed
+pushes, retries back off exponentially up to one hour; health details show the
+failure count and `next_push_retry_at` (remote: authenticated `/api/health`;
+legacy/local: `/health?project=NAME`). Changes continue to be committed
 locally during the delay and are retried later; do not discard the volumes.
 Setup checks remote reachability and performs a noninteractive push dry-run, but
 success does **not** prove write access or that a remote is not archived: a
@@ -568,7 +586,7 @@ container's PID namespace (`null` if unavailable); 500 or more logs a warning.
 This is not a host-wide metric. Monitor host zombie counts separately. An init
 can reap adopted orphans, but cannot reap a live process's children for it.
 
-### 3. Connect your AI agent
+### 3. Connect your AI agent (local HTTP examples)
 
 **Cursor** — add to `.cursor/mcp.json`:
 ```json
@@ -632,174 +650,187 @@ FLAIWHEEL_GIT_PROVIDER=gitlab bash <(curl -sSL https://raw.githubusercontent.com
 
 The installer creates a private knowledge repository in the source namespace, including nested groups. Its CLI credential needs API access and permission to create projects and push; these are broader permissions than an existing repository's runtime token requires. Existing GitHub installations keep their GitHub path. Flaiwheel's software download source remains GitHub regardless of the knowledge provider.
 
-### 3b. Remote / LAN deployment (serving MCP beyond localhost)
+### 3b. Connection profiles and remote deployment
 
-By default the MCP endpoint is **loopback-only**: the transport guard accepts
-only `localhost`, `127.0.0.1` and `[::1]`, and any other client gets
-`HTTP 421 Invalid Host header`. Binding is not the problem — the allowlist is,
-and it is enforced at the application layer, so it is invisible from inside the
-container.
+| Profile | Web / MCP | Authentication / exposure |
+|---------|-----------|---------------------------|
+| `local` (new installer default) | HTTP, ports `8080` / `8081` | Host publications **must** be `127.0.0.1`; local Web requests are trusted without credentials |
+| `remote` (explicit) | Native HTTPS on **both** ports | Shared bearer for MCP and Web UI/API; Web also accepts admin Basic auth; minimal `/health` is public |
+| `legacy` (unset raw runtime default) | Existing TLS/HTTP behavior | Existing authentication and exposure retained, not upgraded automatically |
 
-To serve a shared or LAN instance, allowlist the hostname you connect with:
+**Local is a deployment boundary, not a peer-IP detector.** Docker requests can
+arrive from a bridge/gateway address. Local mode does not infer safety from that
+address or enforce loopback at the application layer. Manual Docker deployments
+must publish **both** ports with `-p 127.0.0.1:8080:8080` and
+`-p 127.0.0.1:8081:8081`; do not use host networking, public publications or a
+forwarding proxy to expose an unauthenticated local instance. The internal
+`MCP_SSE_HOST=0.0.0.0` listener is normal for Docker. The MCP Host/Origin allowlist
+is DNS-rebinding protection, **not** a substitute for restricted publications,
+TLS or authentication.
 
-```bash
-docker run -d --init --name flaiwheel -p 8080:8080 -p 8081:8081 \
-  -v flaiwheel-data:/data -v flaiwheel-docs:/docs \
-  -e MCP_SSE_ALLOWED_HOSTS=flaiwheel.example.com,flaiwheel.lan \
-  flaiwheel:latest
-```
+#### New remote install: choose private CA or supply a certificate
 
-Both forms work: comma-separated (`host1,host2`) or JSON (`["host1"]`). Each
-host matches with **or without** a port, so the same entry covers
-`flaiwheel.example.com` and `flaiwheel.example.com:8081`. Loopback entries are
-always kept, so an SSH tunnel or an existing Host-rewriting proxy keeps working
-unchanged.
-
-Then point your client at that hostname:
-
-```json
-{ "mcpServers": { "flaiwheel": { "type": "sse",
-  "url": "http://flaiwheel.example.com:8081/sse" } } }
-```
-
-> **Default and recommended:** use the HTTP endpoint on port `8081`. This avoids
-> client trust-store setup and is the configuration produced by the normal
-> installer command. HTTP traffic is not encrypted, so use it only on a trusted
-> LAN, localhost, an SSH tunnel, or an encrypted network such as WireGuard or
-> Tailscale.
-
-#### Optional automatic TLS — client trust required
-
-Automatic TLS is available, but it is **not the default recommendation yet**.
-Flaiwheel generates and persists a private CA and a server certificate. Each
-client computer must trust that CA. Direct Cursor/Electron SSE connections use
-the operating-system trust store; an `env` object in a direct remote-server
-entry does not establish certificate trust.
-
-New installation, with TLS off by default (an update preserves its current mode):
+On the Docker host, run the installer in your project and explicitly select
+`remote`, then enter the DNS name or IPv4 address clients will use (no scheme or
+port). The equivalent new-install private-CA selection is:
 
 ```bash
-bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts/install.sh)
+FLAIWHEEL_CONNECTION_MODE=remote \
+FLAIWHEEL_REMOTE_HOST=flaiwheel.example.com \
+FLAIWHEEL_REMOTE_TLS=private-ca \
+  bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts/install.sh)
 ```
 
-Explicitly return an existing TLS-enabled installation to HTTP:
+This generates a private CA and server certificate in persistent `/data/tls`.
+Every client must trust that CA. Alternatively set
+`FLAIWHEEL_REMOTE_TLS=certificate` and
+`FLAIWHEEL_TLS_SOURCE=/absolute/path/to/certificate-directory`. That directory
+must contain `server.crt` (**full chain**, not just the leaf) and `server.key`;
+the installer mounts it read-only. Obtain and renew those files through your own
+CA process. Flaiwheel does not provision public ACME certificates or configure
+Caddy. In either case the certificate must cover the client hostname/IP.
+
+Remote serves `https://flaiwheel.example.com:8080` for Web and
+`https://flaiwheel.example.com:8081/sse` for MCP (or your chosen host ports).
+**The existing Web port 8080 becomes HTTPS, not a new port.** Update bookmarks,
+API callers, monitoring and MCP URLs; plain HTTP no longer works on those
+remote listeners. TLS/configuration failures abort startup rather than falling
+back to HTTP. Restrict firewall access to intended clients even with TLS/auth.
+
+For a manual remote deployment, preserve your data/docs mounts and supply:
 
 ```bash
-FLAIWHEEL_TLS_AUTO=0 bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts/install.sh)
+-e MCP_CONNECTION_MODE=remote \
+-e MCP_EXTERNAL_WEB_URL=https://flaiwheel.example.com:8080 \
+-e MCP_EXTERNAL_MCP_URL=https://flaiwheel.example.com:8081/sse \
+-e MCP_MCP_AUTH_REQUIRED=true \
+-e MCP_SSE_ALLOWED_HOSTS=flaiwheel.example.com \
+-e MCP_SSE_TLS_AUTO=true
 ```
 
-Enable automatic TLS only when the clients have been prepared to trust its CA:
+Use those flags with `docker run`, not as standalone commands. For supplied
+certificates replace `MCP_SSE_TLS_AUTO=true` with **both**
+`MCP_SSE_TLS_CERTFILE=/certs/fullchain.pem` and
+`MCP_SSE_TLS_KEYFILE=/certs/privkey.pem`, plus a read-only certificate mount.
+Remote requires SSE, valid HTTPS external URLs, native TLS and bearer auth.
+External URL settings advertise client endpoints; they do not configure DNS,
+port publication or certificate trust. Keep
+`MCP_SSE_DNS_REBINDING_PROTECTION=true`; allowlist the actual host, not `*`.
+`FASTMCP_HOST` is not a replacement for `MCP_SSE_HOST` or the allowlist.
+
+#### Deliver the bearer privately
+
+The bearer is generated once and reused from
+`MCP_MCP_TOKEN_FILE` (default `/data/secrets/mcp-token`). It must be an owned,
+regular, owner-only file (`0600`), with no symlink path components. Persist
+`/data`; recreating an empty data volume loses both credentials and CA trust.
+The bearer is not returned in connection metadata or printed in the installer
+summary. Treat it as a shared administrator-level credential, not a per-user or
+read-only token.
+
+On a trusted administrator host, export it without printing its value:
 
 ```bash
-FLAIWHEEL_TLS_AUTO=1 bash <(curl -sSL https://raw.githubusercontent.com/dl4rce/flaiwheel/main/scripts/install.sh)
+umask 077
+docker cp flaiwheel:/data/secrets/mcp-token ./flaiwheel-mcp-token
+chmod 600 ./flaiwheel-mcp-token
 ```
 
-The generated files are stored in `/data/tls` in the persistent data volume.
-The installer exports the public CA certificate to
-`${HOME}/.flaiwheel/ca.pem`; override that path with
-`FLAIWHEEL_CLIENT_CA_PATH`. Flaiwheel reuses the generated CA across container
-restarts and upgrades.
-
-After enabling TLS, install the exported CA into the trust store used by the
-client operating system, restart the client, and use an HTTPS endpoint such as:
-
-```json
-{ "mcpServers": { "flaiwheel": { "type": "sse",
-  "url": "https://192.168.178.230:8081/sse" } } }
-```
-
-##### macOS: verified direct Cursor/Electron setup
-
-The following procedure was verified against the live `v3.15.3` deployment on
-2026-09-11. It uses the current user's login keychain and does not require
-`NODE_EXTRA_CA_CERTS` for the direct SSE entry.
-
-1. Copy the CA from the Flaiwheel server to the Mac and verify its SHA-256
-   against the server copy:
+Use authenticated SSH/SCP or a secret manager to deliver it only to authorized
+clients; keep destination files owner-only and outside tracked repositories.
+Never paste the token into project JSON, URLs, screenshots, logs or shell
+history. Use the client's secret store or supported secret/environment
+reference for `Authorization: Bearer <secret>`. VS Code's generated config uses
+a masked input prompt; Cursor references `${env:FLAIWHEEL_MCP_TOKEN}`, while
+Claude Code's root `.mcp.json` uses `${FLAIWHEEL_MCP_TOKEN}`. Provision the
+variable in the actual client's environment and verify its supported syntax.
+When registering a CLI header, single-quote the literal placeholder so the
+shell does not expand the secret into persisted project configuration.
+A shell can load that variable without echoing the secret:
 
 ```bash
-mkdir -p "$HOME/.flaiwheel"
-scp user@flaiwheel-host:/path/to/exported/ca.pem "$HOME/.flaiwheel/ca.pem"
-chmod 644 "$HOME/.flaiwheel/ca.pem"
-shasum -a 256 "$HOME/.flaiwheel/ca.pem"
+export FLAIWHEEL_MCP_TOKEN="$(cat ./flaiwheel-mcp-token)"
 ```
 
-1. Add the verified CA to the login keychain as a trusted root:
+Environment inheritance differs for GUI clients; launching an IDE from a shell
+is not proof that its MCP process received the secret. Ensure the header is
+sent on **both** the SSE GET and message POST/reconnect requests. Web accepts
+the same bearer or the administrator's Basic credentials over HTTPS. Remote
+has no loopback, Docker-peer or forwarded-header authentication bypass.
+
+#### Verify CA identity, install trust, then verify the client
+
+The installer exports the **public** CA to `$HOME/.flaiwheel/ca.pem`
+(`FLAIWHEEL_CLIENT_CA_PATH` overrides this). Web's authenticated Connection
+guide also exposes the public CA and its SHA-256 certificate fingerprint; it
+never downloads private keys or the bearer. For first contact, obtain the CA
+through authenticated SSH/admin access rather than bypassing an untrusted HTTPS
+warning. Copy only `ca.pem`, never `ca.key` or `server.key`.
+
+Compare this fingerprint on the client with the server's fingerprint obtained
+through a separately trusted administrative channel **before** trusting it:
 
 ```bash
-security add-trusted-cert \
-  -r trustRoot \
+openssl x509 -in "$HOME/.flaiwheel/ca.pem" -noout -fingerprint -sha256
+```
+
+Install the verified CA in the trust store actually used by each client.
+For direct Cursor/Electron and VS Code SSE connections, use the operating-system
+trust store; an `env` object in a direct SSE entry does not establish trust.
+On macOS, for the current user's login keychain:
+
+```bash
+security add-trusted-cert -r trustRoot \
   -k "$HOME/Library/Keychains/login.keychain-db" \
   "$HOME/.flaiwheel/ca.pem"
 ```
 
-1. Configure the direct SSE endpoint with `https://` and the hostname or IP
-   covered by the certificate. Do not add an `env` block:
+On Linux/Windows, use the approved OS/client root-certificate installation
+procedure. Stdio adapters such as `mcp-remote` launch a child process and may use
+`NODE_EXTRA_CA_CERTS=/absolute/path/to/ca.pem` for that process instead.
+Fully restart the client after trust changes. Supplied public-CA certificates
+need a complete chain and an already trusted issuer; internal-CA certificates
+need their issuing CA trusted too. Never use `curl -k`,
+`NODE_TLS_REJECT_UNAUTHORIZED=0` or disabled certificate validation as a fix.
 
-```json
-{
-  "mcpServers": {
-    "flaiwheel": {
-      "type": "sse",
-      "url": "https://flaiwheel.example.com:8081/sse"
-    }
-  }
-}
-```
+Verify HTTPS and authentication without insecure overrides; an unauthenticated
+request to Web UI/API or MCP should return `401`, not bypass authentication.
+The public remote `/health` probe returns only `status`, `version` and
+`zombie_count`; use authenticated `/api/health` for detailed project/Git metrics. Then configure the
+secret header in the actual IDE/client and complete an MCP initialization and
+tool call. An exported CA, a generated config or an open Web page alone does
+not prove MCP readiness. SSE remains open, so a diagnostic curl can time out
+after receiving a valid stream; that alone is not an MCP handshake.
 
-1. Fully quit and restart Cursor after installing the CA or changing
-   `.cursor/mcp.json`.
+#### Existing deployments and migration
 
-1. Verify system trust without `-k`, `--cacert`, or an environment override:
+An ordinary installer update preserves the existing connection mode,
+`MCP_*` settings, host publications and certificate mounts. An unset mode stays
+`legacy` even if it historically served LAN HTTP. This is compatibility, not a
+claim that the old exposure is safe. Remote cannot silently downgrade to HTTP;
+`FLAIWHEEL_TLS_AUTO=0` is rejected for an existing remote profile.
 
-```bash
-curl -i --max-time 5 https://flaiwheel.example.com:8081/sse
-```
+Changing profile is an **explicit deployment recreation**, not a Web UI toggle
+and not a normal installer update with a different selection. Back up `/data`
+and `/docs`, record all environment values, mounts and published bindings,
+stop/retain the previous container for rollback, then recreate with the desired
+profile and complete configuration using the **same persistent volumes**.
+For local, restrict both host publications to `127.0.0.1`; for remote, supply
+TLS, required auth, external HTTPS URLs and the hostname allowlist above.
+Validate the new endpoints, trust and real client handshake before removing
+the rollback container. Keep private keys and bearer files in backups protected
+like credentials. The Connection guide reports setup information; it does not
+republish Docker ports, install client trust or switch the running listeners.
 
-Expected: `HTTP/1.1 200 OK`, `content-type: text/event-stream`, and an
-`event: endpoint` payload. `curl` exits after the timeout because an SSE stream
-remains open; receiving the `200` and event proves the TLS and SSE connection.
-
-Do not use `NODE_TLS_REJECT_UNAUTHORIZED=0`; it disables certificate
-verification.
-
-#### Native TLS — your own certificate, no proxy at all
-
-Set a certificate and key and the endpoint is served over HTTPS directly:
-
-```bash
-docker run -d --init --name flaiwheel -p 8080:8080 -p 8081:8081 \
-  -v flaiwheel-data:/data -v flaiwheel-docs:/docs \
-  -v /etc/ssl/flaiwheel:/certs:ro \
-  -e MCP_SSE_ALLOWED_HOSTS=flaiwheel.example.com \
-  -e MCP_SSE_TLS_CERTFILE=/certs/fullchain.pem \
-  -e MCP_SSE_TLS_KEYFILE=/certs/privkey.pem \
-  flaiwheel:latest
-```
-
-```json
-{ "mcpServers": { "flaiwheel": { "type": "sse",
-  "url": "https://flaiwheel.example.com:8081/sse" } } }
-```
-
-Obtain the certificate from your CA (e.g. `certbot certonly --standalone -d
-flaiwheel.example.com`), or generate an internal-CA cert for a LAN hostname.
-Use `fullchain.pem`, not the bare leaf certificate, or clients will reject it
-for an incomplete chain.
-
-**TLS fails closed.** If only one of the two paths is set, or the file is
-unreadable, Flaiwheel **refuses to start** rather than quietly falling back to
-plain HTTP — an operator who asked for encryption must never silently get
-cleartext. Check the logs for `FATAL: MCP_SSE_TLS_...` if the container exits
-immediately. Note the Web UI on `MCP_WEB_PORT` is still plain HTTP; terminate
-TLS for the UI at a proxy if you expose it beyond localhost.
-
-**`FASTMCP_HOST` will not help.** It looks like the obvious knob and is
-silently ignored: `FastMCP.__init__` passes `host` and `transport_security`
-into its `Settings(...)` as explicit init arguments, and pydantic-settings
-gives init arguments precedence over environment variables. Use
-`MCP_SSE_HOST` (bind address, default `0.0.0.0`) and `MCP_SSE_ALLOWED_HOSTS`
-(allowlist) instead.
+The remote post-commit hook uses `FLAIWHEEL_TOKEN_FILE` and optional
+`FLAIWHEEL_CA_FILE` in the gitignored `.cursor/flaiwheel-hook.conf`.
+The installer exports an owner-only bearer copy to
+`$HOME/.flaiwheel/<container-name>/mcp-token`; configuration stores paths only.
+The hook requires HTTPS when a token is configured, verifies the server with
+the specified CA or system trust, and supplies the bearer through curl config
+on stdin rather than exposing it in process arguments. If export fails,
+configure the private token file before relying on capture. Existing hooks need
+the updated script/configuration; an old unauthenticated hook is not sufficient.
 
 ### 4. Done. Start coding.
 
@@ -846,7 +877,7 @@ Quality checks (structure, completeness, bugfix format) apply only to `.md` file
 
 ## Configuration
 
-All config via environment variables (`MCP_` prefix), Web UI (http://localhost:8080), or `.env` file.
+Runtime configuration uses environment variables (`MCP_` prefix), supported Web UI settings, or a runtime `.env` file. Web is `http://127.0.0.1:8080` for local and `https://<host>:8080` for remote. Connection/TLS/publication changes require explicit deployment recreation, not a UI toggle.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -868,14 +899,19 @@ All config via environment variables (`MCP_` prefix), Web UI (http://localhost:8
 | `MCP_GITLEAKS_MODE` | `block` | Secret scan before auto-commit: `block` (refuse), `warn` (commit + report), `off` |
 | `MCP_WEBHOOK_SECRET` | | GitHub webhook secret (enables `/webhook/github` HMAC verification) |
 | `MCP_TRANSPORT` | `sse` | MCP transport: `sse` or `stdio` |
+| `MCP_CONNECTION_MODE` | `legacy` | Raw runtime default for compatibility; new installer selects `local`, explicit `remote` requires TLS/auth |
+| `MCP_EXTERNAL_MCP_URL` | | Advertised MCP URL; required HTTPS URL in remote, including `/sse` |
+| `MCP_EXTERNAL_WEB_URL` | | Advertised Web URL; required HTTPS URL in remote |
+| `MCP_MCP_AUTH_REQUIRED` | `false` | Shared bearer authentication; must be `true` in remote |
+| `MCP_MCP_TOKEN_FILE` | `/data/secrets/mcp-token` | Persistent owner-only bearer file, never the token value |
 | `MCP_SSE_PORT` | `8081` | MCP SSE endpoint port |
 | `MCP_SSE_HOST` | `0.0.0.0` | SSE **bind address** (an IP, not a hostname). Set `127.0.0.1` for loopback-only |
 | `MCP_SSE_ALLOWED_HOSTS` | | Extra `Host` headers accepted by the transport guard, comma-separated or JSON. Required to serve remote/LAN clients directly |
 | `MCP_SSE_ALLOWED_ORIGINS` | | Extra `Origin` headers (browser-based MCP clients only) |
 | `MCP_SSE_DNS_REBINDING_PROTECTION` | `true` | Keep on. `false` disables the `Host` **and** `Origin` guard for all clients |
-| `MCP_SSE_TLS_CERTFILE` | | PEM certificate — with the key, serves MCP over **HTTPS** natively (no proxy) |
+| `MCP_SSE_TLS_CERTFILE` | | PEM full chain; with the key, native HTTPS for MCP and also Web in remote mode |
 | `MCP_SSE_TLS_KEYFILE` | | PEM private key. TLS is all-or-nothing: set both or neither |
-| `MCP_SSE_TLS_AUTO` | `false` | Let Flaiwheel issue its own CA + certificate when none is configured. Opt-in: it flips the endpoint to HTTPS, so existing clients must trust the new CA |
+| `MCP_SSE_TLS_AUTO` | `false` | Generate a persistent private CA + certificate when no pair is supplied. Remote requires this or a supplied pair; clients must establish CA trust |
 | `MCP_SSE_TLS_DIR` | `/data/tls` | Where generated certificates live. **Must be persistent** — regenerating the CA invalidates every client that trusts it |
 | `MCP_WEB_PORT` | `8080` | Web UI port |
 
@@ -947,12 +983,12 @@ The reranker is **off by default** (zero overhead). When enabled, it adds ~50ms 
 Instead of waiting for the 300s polling interval, configure a GitHub webhook for instant reindex on push:
 
 1. In your knowledge repo on GitHub: **Settings → Webhooks → Add webhook**
-2. **Payload URL:** `http://your-server:8080/webhook/github`
+2. **Payload URL:** use your deployment URL plus `/webhook/github` (remote: `https://your-server:8080/webhook/github`)
 3. **Content type:** `application/json`
 4. **Secret:** set the same value as `MCP_WEBHOOK_SECRET`
 5. **Events:** select "Just the push event"
 
-The webhook endpoint verifies the HMAC signature if `MCP_WEBHOOK_SECRET` is set. Without a secret, any POST triggers a pull + reindex.
+The webhook endpoint verifies the HMAC signature if `MCP_WEBHOOK_SECRET` is set. In remote mode transport authentication also protects this route; GitHub's standard webhook configuration cannot supply the shared bearer header. Do not expose an unauthenticated exception: use an authenticated relay or polling. In local/legacy mode, do not expose the endpoint without authentication and a webhook secret.
 
 ### CI Guardrail Telemetry (ROI tracking)
 
@@ -1052,7 +1088,7 @@ query
 
 ## Web UI
 
-Access at **http://localhost:8080** (HTTP Basic Auth — credentials shown on first start).
+Access at **http://127.0.0.1:8080** for local mode or **https://<host>:8080** for remote. Remote requires administrator Basic credentials or the shared bearer; local mode relies on restricted host publications. See the Connection guide for client setup; it is not a deployment-mode toggle.
 
 Features:
 - System health panel: last index, last git pull, git commit, version, search metrics, quality score, skipped files count

@@ -606,16 +606,29 @@
                 <p style="color:var(--text-dim); font-size:14px; margin-bottom:12px;">
                     Copy the matching config into your client:
                 </p>
-                <div style="margin-bottom:12px;">
-                    <label style="font-size:13px; color:var(--text-dim); display:block; margin-bottom:4px;">Host</label>
-                    <input id="config-host" type="text" placeholder="localhost"
-                        style="width:100%; padding:8px 12px; background:var(--bg-input); border:1px solid var(--border); border-radius:var(--radius); color:var(--text); font-size:14px; font-family:monospace;"
-                        oninput="updateConnectionConfigs()">
+                <div class="connection-info">
+                    <strong>Connection guide</strong>
+                    <p style="font-size:13px;">Profiles are deployment settings, not a UI toggle. Upgrades preserve the existing mode. To migrate a legacy/local deployment, deliberately recreate it with the remote TLS/auth/canonical URL settings and preserve its volumes and bindings.</p>
+                    <p id="connection-status"></p>
+                    <p>Web URL: <code id="connection-web"></code></p>
+                    <p>MCP URL: <code id="connection-mcp"></code></p>
+                    <p id="connection-ca"></p>
+                    <p id="connection-fingerprint" style="overflow-wrap:anywhere;"></p>
+                    <ol style="padding-left:20px; font-size:13px;">
+                        <li>Private CA: compare its SHA-256 fingerprint with the administrator over a trusted channel before trusting it. Download only the public CA; never copy server.key or the CA private key.</li>
+                        <li>macOS: Keychain Access → System → import CA → Always Trust. Windows: certmgr.msc → Trusted Root Certification Authorities → import CA (or administrator-managed machine trust).</li>
+                        <li>Debian/Ubuntu: install the CA as /usr/local/share/ca-certificates/flaiwheel.crt and run sudo update-ca-certificates. Fedora: /etc/pki/ca-trust/source/anchors/ then sudo update-ca-trust.</li>
+                        <li>Node stdio adapters: set NODE_EXTRA_CA_CERTS to the CA file on the <em>client machine</em> before launching. Python clients: use SSL_CERT_FILE or an explicit SSL context. Native IDE HTTP transports use their own/OS trust, not a server-side env block. Restart the client.</li>
+                        <li>Remote bearer: administrator retrieves /data/secrets/mcp-token privately from the Docker volume (0600). Store it in the client's secret store/environment, not committed JSON. Examples below contain placeholders, never the secret. VS Code uses a masked input prompt. Cursor/other clients may require manually configuring a secure header; verify their variable syntax.</li>
+                        <li>Verify TLS without disabling validation, then perform an authenticated MCP initialize/tools/list on each client. Config generation is <strong>not proof of readiness</strong>.</li>
+                    </ol>
+                    <p style="font-size:13px;">An externally supplied trusted HTTPS certificate can replace the private CA. Both native listeners use the same certificate. A reverse proxy is optional, not installed: protect <strong>both</strong> Web and MCP with HTTPS, retain bearer/Basic authentication, restrict backend publications to loopback/private networking, and set canonical external URLs. Remote mode does not trust proxy/loopback peers and does not serve cleartext backends. Legacy proxy HTTP deployments stay legacy until explicitly migrated.</p>
                 </div>
                 <div class="tab-row">
                     <button class="tab-btn active" onclick="showTab(this, 'tab-cursor')">Cursor</button>
-                    <button class="tab-btn" onclick="showTab(this, 'tab-vscode')">VS Code + Copilot</button>
-                    <button class="tab-btn" onclick="showTab(this, 'tab-claude')">Claude Desktop</button>
+                    <button class="tab-btn" onclick="showTab(this, 'tab-vscode')">VS Code editor-managed (Local)</button>
+                    <button class="tab-btn" onclick="showTab(this, 'tab-copilot')">Native Copilot</button>
+                    <button class="tab-btn" onclick="showTab(this, 'tab-claude')">Claude Desktop (macOS)</button>
                     <button class="tab-btn" onclick="showTab(this, 'tab-claudecode')">Claude Code CLI</button>
                     <button class="tab-btn" onclick="showTab(this, 'tab-docker')">Docker (stdio)</button>
                 </div>
@@ -625,12 +638,17 @@
                 </div>
                 <div id="tab-vscode" class="connection-info" style="display:none;">
                     <strong>.vscode/mcp.json</strong>
-                    <p style="font-size:12px; color:var(--text-dim); margin:6px 0 8px;">For VS Code 1.99+ with <strong>GitHub Copilot</strong> (agent mode). Same file is read by Copilot Chat &amp; Workspace. Native SSE — no bridge needed. Verify via <code>MCP: List Servers</code> in the Command Palette.</p>
+                    <p style="font-size:12px; color:var(--text-dim); margin:6px 0 8px;">For the VS Code editor-managed Local MCP host. Masked input variables are resolved by that host and are not portable to native Copilot or other agent hosts. Verify via <code>MCP: List Servers</code> in the Command Palette.</p>
                     <code id="config-vscode"></code>
+                </div>
+                <div id="tab-copilot" class="connection-info" style="display:none;">
+                    <strong>.mcp.json — native Copilot</strong>
+                    <p style="font-size:12px; color:var(--text-dim); margin:6px 0 8px;">Uses mcpServers and environment references, not VS Code editor inputs. Set FLAIWHEEL_MCP_TOKEN securely in the agent host environment before starting it; do not put the token value in JSON. Merge this entry with existing servers. Verify TLS trust and an authenticated MCP handshake in the actual agent host.</p>
+                    <code id="config-copilot"></code>
                 </div>
                 <div id="tab-claude" class="connection-info" style="display:none;">
                     <strong>~/Library/Application Support/Claude/claude_desktop_config.json</strong>
-                    <p style="font-size:12px; color:var(--text-dim); margin:6px 0 8px;">Requires Node.js (uses <code>mcp-remote</code> as stdio→SSE bridge). Restart Claude for Mac after editing.</p>
+                    <p style="font-size:12px; color:var(--text-dim); margin:6px 0 8px;">Requires Node.js (uses <code>mcp-remote</code> as stdio→SSE bridge). Restart Claude for Mac after editing. For remote auth, securely set FLAIWHEEL_AUTH_HEADER to the complete Bearer header value in the adapter process environment; do not put its value in JSON. The header argument has no literal spaces for adapter portability.</p>
                     <code id="config-claude"></code>
                 </div>
                 <div id="tab-claudecode" class="connection-info" style="display:none;">
@@ -1290,46 +1308,41 @@
             + '<div style="font-size:11px; color:var(--text-dim);">' + label + '</div></div>';
     }
 
-    function updateConnectionConfigs() {
-        var hostInput = document.getElementById('config-host');
-        var host = (hostInput && hostInput.value.trim()) || window.location.hostname;
-        hostInput.placeholder = window.location.hostname;
-        var ssePort = currentConfig.sse_port || 8081;
-        var sseUrl = 'http://' + host + ':' + ssePort + '/sse';
-
-        // Cursor — SSE (type field optional but included for clarity)
-        document.getElementById('config-cursor').textContent = JSON.stringify({
-            "mcpServers": {
-                "flaiwheel": {
-                    "type": "sse",
-                    "url": sseUrl
-                }
-            }
-        }, null, 2);
-
-        // VS Code 1.99+ — native SSE, uses "servers" key
-        document.getElementById('config-vscode').textContent = JSON.stringify({
-            "servers": {
-                "flaiwheel": {
-                    "type": "sse",
-                    "url": sseUrl
-                }
-            }
-        }, null, 2);
-
-        // Claude Desktop — stdio only, needs mcp-remote bridge via npx
-        document.getElementById('config-claude').textContent = JSON.stringify({
-            "mcpServers": {
-                "flaiwheel": {
-                    "command": "npx",
-                    "args": ["-y", "mcp-remote", sseUrl]
-                }
-            }
-        }, null, 2);
-
-        // Claude Code CLI — one-time terminal command
+    async function updateConnectionConfigs() {
+        var connection = await api('GET', '/connection');
+        if (!connection || !connection.mcp_url) return;
+        var sseUrl = connection.mcp_url;
+        var entry = {type: 'sse', url: sseUrl};
+        if (connection.bearer_required) entry.headers = {Authorization: 'Bearer ${env:FLAIWHEEL_MCP_TOKEN}'};
+        document.getElementById('connection-status').textContent = connection.mode + ': ' + connection.warning;
+        document.getElementById('connection-web').textContent = connection.web_url;
+        document.getElementById('connection-mcp').textContent = sseUrl;
+        var ca = document.getElementById('connection-ca');
+        ca.replaceChildren();
+        if (connection.ca_download) {
+            var link = document.createElement('a');
+            link.href = connection.ca_download;
+            link.textContent = 'Download public CA certificate';
+            ca.appendChild(link);
+        } else ca.textContent = 'No generated CA available. Use the certificate issuer trust chain.';
+        document.getElementById('connection-fingerprint').textContent = connection.ca_fingerprint ? 'CA SHA-256: ' + connection.ca_fingerprint : '';
+        document.getElementById('config-cursor').textContent = JSON.stringify({mcpServers: {flaiwheel: entry}}, null, 2);
+        var vscodeEntry = {type: 'sse', url: sseUrl};
+        var vscodeConfig = {servers: {flaiwheel: vscodeEntry}};
+        if (connection.bearer_required) {
+            vscodeEntry.headers = {Authorization: 'Bearer ${input:flaiwheel-token}'};
+            vscodeConfig.inputs = [{id: 'flaiwheel-token', type: 'promptString', description: 'Flaiwheel MCP bearer token', password: true}];
+        }
+        document.getElementById('config-vscode').textContent = JSON.stringify(vscodeConfig, null, 2);
+        var copilotEntry = {type: 'sse', url: sseUrl, tools: ['*']};
+        if (connection.bearer_required) copilotEntry.headers = {Authorization: 'Bearer ${FLAIWHEEL_MCP_TOKEN}'};
+        document.getElementById('config-copilot').textContent = JSON.stringify({mcpServers: {flaiwheel: copilotEntry}}, null, 2);
+        var args = ['-y', 'mcp-remote', sseUrl];
+        if (connection.bearer_required) args.push('--header', 'Authorization:${FLAIWHEEL_AUTH_HEADER}');
+        document.getElementById('config-claude').textContent = JSON.stringify({mcpServers: {flaiwheel: {command: 'npx', args: args}}}, null, 2);
         document.getElementById('config-claudecode').textContent =
-            'claude mcp add --transport sse --scope project flaiwheel ' + sseUrl;
+            'claude mcp add --transport sse --scope project flaiwheel ' + sseUrl +
+            (connection.bearer_required ? ' --header \'Authorization: Bearer ${FLAIWHEEL_MCP_TOKEN}\'\n# Literal variable reference, not an expanded secret; export it in the client process environment.' : '');
 
         // Docker stdio
         document.getElementById('config-docker').textContent = JSON.stringify({
@@ -1350,7 +1363,7 @@
     function showTab(btn, tabId) {
         btn.parentElement.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
         btn.classList.add('active');
-        ['tab-cursor', 'tab-vscode', 'tab-claude', 'tab-claudecode', 'tab-docker'].forEach(function(id) {
+        ['tab-cursor', 'tab-vscode', 'tab-copilot', 'tab-claude', 'tab-claudecode', 'tab-docker'].forEach(function(id) {
             document.getElementById(id).style.display = id === tabId ? 'block' : 'none';
         });
     }

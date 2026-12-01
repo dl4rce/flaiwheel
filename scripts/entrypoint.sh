@@ -15,8 +15,7 @@ echo "================================================"
 echo "  Docs:       ${MCP_DOCS_PATH:-/docs}"
 echo "  Embeddings: ${MCP_EMBEDDING_PROVIDER:-local} (${MCP_EMBEDDING_MODEL:-all-MiniLM-L6-v2})"
 echo "  Transport:  ${MCP_TRANSPORT:-sse}"
-echo "  Web-UI:     http://0.0.0.0:${MCP_WEB_PORT:-8080}"
-echo "  MCP SSE:    http://0.0.0.0:${MCP_SSE_PORT:-8081}"
+echo "  Connection: ${MCP_CONNECTION_MODE:-legacy} (resolved URLs reported after TLS validation)"
 echo "================================================"
 
 mkdir -p /data/vectorstore /data/models

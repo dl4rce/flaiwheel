@@ -632,7 +632,7 @@ class TestExplicitTlsModeOverride:
         # CLIENT_SSE_URL is calculated.
         detect = src.index("_RUNNING_TLS_AUTO=")
         running = src.index("RUNNING_FW=")
-        scheme = src.index('if [ "$TLS_AUTO" = "1" ] || [ -n "${MCP_SSE_TLS_CERTFILE:-}" ]; then')
+        scheme = src.index('if [ "$TLS_AUTO" = "1" ] || [ -n "${MCP_SSE_TLS_CERTFILE:-}${_profile_cert:-}" ]; then')
         assert running < detect < scheme
         block = src[detect:scheme]
         assert "MCP_SSE_TLS_AUTO=" in block

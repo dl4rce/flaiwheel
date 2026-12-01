@@ -18,11 +18,12 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
 
 from .auth import AuthManager
+from .connection import bearer_matches, connection_info, load_token
 from .bootstrap import KnowledgeBootstrap
 from .config import LOCAL_MODELS, RERANKER_MODELS, Config
 from .health import PUSH_FAILURE_THRESHOLD, ZombieMonitor
@@ -136,8 +137,15 @@ def create_web_app(
         # This allows the post-commit git hook to call the API without
         # storing or reading any password — git CLI auth is sufficient context.
         client_host = request.client.host if request.client else ""
-        if client_host in ("127.0.0.1", "::1", "localhost"):
+        if global_config.connection_mode != "remote" and client_host in ("127.0.0.1", "::1", "localhost"):
             return "localhost"
+        # Host loopback publication, not Docker's gateway peer address, protects local mode.
+        if global_config.connection_mode == "local":
+            return "local"
+        if global_config.mcp_auth_required and bearer_matches(
+            request.headers.get("authorization", ""), load_token(global_config)
+        ):
+            return "bearer"
 
         if credentials is None or not auth.verify(credentials.username, credentials.password):
             raise HTTPException(
@@ -163,6 +171,8 @@ def create_web_app(
         from . import __version__
 
         zombie_count = zombie_monitor.count()
+        if global_config.connection_mode == "remote":
+            return {"status": "ok", "version": __version__, "zombie_count": zombie_count}
         if project:
             ctx = registry.resolve(project)
             if not ctx:
@@ -258,6 +268,20 @@ def create_web_app(
         if template_path.exists():
             return HTMLResponse(template_path.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Template not found</h1>", status_code=500)
+
+    @app.get("/api/connection")
+    async def get_connection(_user: str = Depends(require_auth)):
+        return connection_info(global_config)
+
+    @app.get("/api/connection/ca.pem")
+    async def download_ca(_user: str = Depends(require_auth)):
+        info = connection_info(global_config)
+        if not info["ca_download"]:
+            raise HTTPException(404, "No generated public CA")
+        # Fixed public filename only; never serve a caller-selected TLS path.
+        return Response((global_config.sse_tls_dir_resolved / "ca.pem").read_bytes(),
+                        media_type="application/x-pem-file",
+                        headers={"Content-Disposition": 'attachment; filename="flaiwheel-ca.pem"'})
 
     # ── Project CRUD ──────────────────────────────────
 
@@ -868,8 +892,16 @@ def create_web_app(
             "push": push,
         }
 
+    def require_remote_auth(
+        request: Request,
+        credentials: Optional[HTTPBasicCredentials] = Depends(security),
+    ):
+        if global_config.connection_mode == "remote":
+            return require_auth(request, credentials)
+        return "legacy-webhook"
+
     @app.post("/webhook/github")
-    async def github_webhook(request: Request):
+    async def github_webhook(request: Request, _user: str = Depends(require_remote_auth)):
         body = await request.body()
 
         matched_ctx: ProjectContext | None = None
