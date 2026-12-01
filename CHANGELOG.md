@@ -7,6 +7,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.21.0] — 2026-12-01 — Structured temporal facts
+
+### Added
+
+- Project-local append-only Markdown assertions with stable entities, evidence references, independent observed/recorded/valid timestamps and unverified defaults.
+- Facts Web panel/API and four MCP tools for creation, lifecycle-aware listing, explicit single-valued conflict candidates and bounded dependency/replacement impact traversal.
+- Infrastructure-fact indexing/type/quality support and ordinary YAML/manual-record compatibility, with optional field defaults and strict malformed-record handling.
+
+### Boundaries
+
+- Unknown valid time is not inferred; half-open UTC-aware historical queries exclude unknown starts. Replacement records do not automatically invalidate or close earlier assertions.
+- Human review uses existing revision-bound Knowledge Health controls. No cloud extraction, automatic entity merging, external graph database or implicit cross-project traversal is introduced.
+
 ## [3.20.0] — 2026-12-01 — Shared bugfix knowledge and brand UI
 
 ### Added

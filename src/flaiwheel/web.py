@@ -31,6 +31,7 @@ from .bootstrap import KnowledgeBootstrap
 from .config import LOCAL_MODELS, RERANKER_MODELS, Config
 from .health import PUSH_FAILURE_THRESHOLD, ZombieMonitor
 from .knowledge_api import create_knowledge_router
+from .facts_api import create_facts_router
 from .git_auth import GitProvider
 from .project import ProjectConfig, ProjectContext, ProjectRegistry, merge_config
 
@@ -174,6 +175,7 @@ def create_web_app(
         return credentials.username
 
     app.include_router(create_knowledge_router(registry, require_admin_review, require_auth))
+    app.include_router(create_facts_router(registry, require_auth))
     app.include_router(create_sharing_router(
         registry, registry.bugfix_sharing, require_admin_review, require_auth
     ))
@@ -297,6 +299,10 @@ def create_web_app(
                 "<!-- SHARING_PANEL -->",
                 (template_path.parent / "sharing-panel.html").read_text(encoding="utf-8"),
             )
+            html = html.replace(
+                "<!-- FACTS_PANEL -->",
+                (template_path.parent / "facts-panel.html").read_text(encoding="utf-8"),
+            )
             return HTMLResponse(html)
         return HTMLResponse("<h1>Template not found</h1>", status_code=500)
 
@@ -308,6 +314,11 @@ def create_web_app(
     @app.get("/sharing-panel.js")
     async def sharing_panel_script(_user: str = Depends(require_auth)):
         script = Path(__file__).parent / "templates" / "sharing-panel.js"
+        return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
+
+    @app.get("/facts-panel.js")
+    async def facts_panel_script(_user: str = Depends(require_auth)):
+        script = Path(__file__).parent / "templates" / "facts-panel.js"
         return Response(script.read_text(encoding="utf-8"), media_type="application/javascript")
 
     @app.get("/brand.css")

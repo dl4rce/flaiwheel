@@ -11,6 +11,7 @@ Issues have severity levels: critical, warning, info.
 Quality score starts at 100 and decreases per issue.
 """
 import re
+from datetime import datetime
 from pathlib import Path
 from .config import Config
 from .frontmatter import KNOWN_KEYS, VALID_STATUS, parse, strip_frontmatter
@@ -40,6 +41,10 @@ def _path_category_hint(path_hint: str) -> tuple[str, float]:
     """Infer category from path structure and return (category, confidence)."""
     if not path_hint:
         return "docs", 0.0
+
+    if any(part in {"infrastructure-facts", "infrastructure-fact"}
+           for part in Path(path_hint.lower()).parts[:-1]):
+        return "infrastructure-fact", 1.0
 
     tokens = [t for t in re.split(r"[./_\\-]+", path_hint.lower()) if t]
     if not tokens:
@@ -181,6 +186,9 @@ class KnowledgeQualityChecker:
         return issues
 
     def _check_single_completeness(self, content: str, rel: str) -> list[dict]:
+        if (_detect_category(rel) == "infrastructure-fact"
+                or parse(content).get("type") == "infrastructure-fact"):
+            return self._check_single_fact(content, rel)
         issues = []
         text = _strip_markdown_overhead(strip_frontmatter(content))
         if len(text) < 30:
@@ -193,6 +201,67 @@ class KnowledgeQualityChecker:
                 "info", rel,
                 "File is very short (< 100 chars). Consider adding more detail.",
             ))
+        return issues
+
+    def _check_single_fact(self, content: str, rel: str) -> list[dict]:
+        """Validate assertion metadata, not prose length or human approval.
+
+        Optional valid-time bounds remain unknown/open when null. Verification
+        in Markdown is descriptive only; lifecycle review remains authoritative.
+        """
+        fm = parse(content)
+        issues = []
+
+        def invalid(field, detail):
+            issues.append(_issue("critical", rel, f"Infrastructure fact '{field}': {detail}."))
+
+        def stable(value):
+            return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}", value) is not None
+
+        fact_id = fm.get("id")
+        if not isinstance(fact_id, str) or not re.fullmatch(r"fact-[A-Za-z0-9][A-Za-z0-9_-]{0,119}", fact_id):
+            invalid("id", "requires a stable fact- identifier")
+        elif Path(rel).name != "validate-preview.md" and Path(rel).stem != fact_id:
+            invalid("id", "must match the Markdown filename")
+        if fm.get("type") != "infrastructure-fact":
+            invalid("type", "must be infrastructure-fact")
+        status = fm.get("status")
+        if not isinstance(status, str) or status not in VALID_STATUS:
+            invalid("status", "requires a valid lifecycle status")
+        if not stable(fm.get("subject")):
+            invalid("subject", "requires a stable entity identifier")
+        for field in ("predicate", "object", "environment", "verification"):
+            value = fm.get(field, "unverified" if field == "verification" else None)
+            if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
+                invalid(field, "requires nonempty single-line text")
+        for field in ("depends_on", "replaces"):
+            values = fm.get(field, [])
+            if not isinstance(values, list) or not all(stable(value) for value in values):
+                invalid(field, "requires a list of stable identifiers")
+        times = {}
+        for field in ("recorded_at", "observed_at", "valid_from", "valid_to"):
+            value = fm.get(field)
+            if value is None and field != "recorded_at":
+                continue
+            try:
+                instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if instant.tzinfo is None or instant.utcoffset() is None:
+                    raise ValueError
+                times[field] = instant
+            except (AttributeError, TypeError, ValueError):
+                invalid(field, "requires a timezone-aware ISO 8601 timestamp")
+        if "valid_from" in times and "valid_to" in times and times["valid_from"] >= times["valid_to"]:
+            invalid("valid_to", "must be later than valid_from")
+        for field in ("source_path", "source_revision"):
+            value = fm.get(field)
+            if value is not None and (not isinstance(value, str) or not value.strip()
+                                      or any(ord(c) < 32 for c in value)):
+                invalid(field, "requires nonempty single-line text or null")
+        evidence = fm.get("source_path")
+        if isinstance(evidence, str) and (evidence.startswith(("/", "\\")) or "\\" in evidence
+                or any(part in {"", ".", ".."} for part in evidence.split("/"))
+                or re.match(r"^[A-Za-z]:", evidence)):
+            invalid("source_path", "must be project-relative")
         return issues
 
     def _check_single_headings(self, content: str, rel: str) -> list[dict]:
@@ -252,7 +321,7 @@ class KnowledgeQualityChecker:
                     f"It will be ignored by relations()/timeline().",
                 ))
         status = fm.get("status")
-        if status is not None and status not in VALID_STATUS:
+        if status is not None and (not isinstance(status, str) or status not in VALID_STATUS):
             issues.append(_issue(
                 "warning", rel,
                 f"Frontmatter 'status' value '{status}' is not one of "
@@ -333,6 +402,11 @@ class KnowledgeQualityChecker:
                 content = md_file.read_text(encoding="utf-8", errors="ignore")
                 text = _strip_markdown_overhead(content)
                 rel = str(md_file.relative_to(docs))
+                if (_detect_category(rel) == "infrastructure-fact"
+                        or parse(content).get("type") == "infrastructure-fact"):
+                    issues.extend(self._check_single_fact(content, rel))
+                    issues.extend(self._check_frontmatter(content, rel))
+                    continue
 
                 if len(text) < 30:
                     is_placeholder = (
@@ -440,7 +514,7 @@ class KnowledgeQualityChecker:
     def _check_orphans(self, docs: Path) -> list[dict]:
         """Check for supported files outside the expected structure."""
         issues = []
-        known_roots = set(EXPECTED_DIRS) | {"README.md", "FLAIWHEEL_TOOLS.md"}
+        known_roots = set(EXPECTED_DIRS) | {"README.md", "FLAIWHEEL_TOOLS.md", "infrastructure-facts"}
         root_whitelist = {"README.md", "FLAIWHEEL_TOOLS.md"}
 
         for ext in SUPPORTED_EXTENSIONS:

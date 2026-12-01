@@ -33,6 +33,7 @@ from .git_validation import validate_git_remote
 from .git_auth import GitProvider
 from .indexer import _iter_docs
 from .knowledge_lifecycle import KnowledgeLifecycle
+from .facts_tools import register_fact_tools
 from .project import ProjectConfig, ProjectRegistry, ProjectContext
 from .telemetry import TelemetryStore
 
@@ -393,6 +394,8 @@ def create_mcp_server(
                 f"Available: {', '.join(names)}"
             )
         return ctx, ""
+
+    register_fact_tools(mcp, _ctx)
 
     def _search_notice(historical: bool = False) -> str:
         notice = (
