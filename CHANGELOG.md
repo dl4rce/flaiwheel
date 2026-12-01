@@ -7,7 +7,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [3.18.0] — Unreleased
+## [3.18.0] — 2026-12-01 — Local by default, remote by choice
 
 ### Added
 

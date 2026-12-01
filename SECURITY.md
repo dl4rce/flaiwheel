@@ -3,7 +3,7 @@
 ## Version guidance
 
 Use the current release and review its changelog before upgrading. The connection
-profiles described below are introduced in v3.18 (Unreleased); older releases
+profiles described below are introduced in v3.18.0; older releases
 and configurations retain their historical behavior. This document does not
 establish a maintenance lifetime or support window for a release series.
 

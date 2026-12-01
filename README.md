@@ -85,7 +85,7 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
-## 🚀 What’s New in v3.18 — Connection profiles (Unreleased)
+## 🚀 What’s New in v3.18.0 — Local by default, remote by choice
 
 - **New installs: press ENTER for local.** Web and MCP use HTTP with Docker host ports published only on `127.0.0.1`.
 - **Remote is explicit:** native HTTPS for both Web and MCP, using a persistent private CA or an operator-supplied full certificate chain and key. No automatic public ACME issuance or Caddy deployment is provided.
