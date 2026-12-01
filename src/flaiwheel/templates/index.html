@@ -234,6 +234,7 @@
             <a href="#overview">Overview</a>
             <a href="#knowledge-health">Knowledge Health</a>
             <a href="#bugfix-sharing-panel">Sharing</a>
+            <a href="#facts-panel">Facts</a>
             <a href="#connection">Connection</a>
         </nav>
 
@@ -568,6 +569,7 @@
 
         <div id="knowledge-health"><!-- KNOWLEDGE_PANEL --></div>
         <!-- SHARING_PANEL -->
+        <!-- FACTS_PANEL -->
 
         <!-- Knowledge Quality -->
         <div class="card" style="margin-bottom: 24px;">
@@ -728,6 +730,7 @@
     let allProjects = [];
     let knowledgePanelProject = null;
     let sharingPanelProject = null;
+    let factsPanelProject = null;
 
     function refreshSharingPanel() {
         if (!window.loadBugfixSharingPanel || sharingPanelProject === currentProject) return;
@@ -740,6 +743,13 @@
         }
         sharingPanelProject = currentProject;
         window.loadBugfixSharingPanel();
+    }
+
+    function refreshFactsProject() {
+        if (window.loadFactsPanel && factsPanelProject !== currentProject) {
+            factsPanelProject = currentProject;
+            window.loadFactsPanel();
+        }
     }
 
     function refreshKnowledgeProject() {
@@ -779,6 +789,7 @@
             currentProject = allProjects[0].name;
         }
         if (currentProject) sel.value = currentProject;
+        refreshFactsProject();
         refreshKnowledgeProject();
         refreshSharingPanel();
         document.getElementById('btn-remove-project').style.display = allProjects.length > 1 ? 'inline-flex' : 'none';
@@ -786,6 +797,7 @@
 
     function switchProject() {
         currentProject = document.getElementById('project-selector').value;
+        refreshFactsProject();
         refreshKnowledgeProject();
         refreshSharingPanel();
         loadConfig();
@@ -1546,5 +1558,6 @@
     </script>
     <script src="/knowledge-panel.js"></script>
     <script src="/sharing-panel.js"></script>
+    <script src="/facts-panel.js"></script>
 </body>
 </html>

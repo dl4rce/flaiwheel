@@ -28,12 +28,18 @@ on unknown keys; ``relations()`` MCP tool resolves the graph from them.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 # Frontmatter keys that may be referenced from `relations()` / `timeline()`.
 # Scalar keys identify the entity; list keys are edges.
-SCALAR_KEYS: set[str] = {"id", "type", "status", "superseded_at"}
+FACT_SCALAR_KEYS: set[str] = {
+    "subject", "predicate", "object", "environment", "recorded_at",
+    "observed_at", "valid_from", "valid_to", "source_path", "source_revision",
+    "verification",
+}
+SCALAR_KEYS: set[str] = {"id", "type", "status", "superseded_at"} | FACT_SCALAR_KEYS
 RELATION_KEYS: set[str] = {"replaces", "depends_on", "fixes", "implements"}
 KNOWN_KEYS: set[str] = SCALAR_KEYS | RELATION_KEYS
 
@@ -138,8 +144,13 @@ def _coerce_scalar(raw: str):
         return True
     if s.lower() == "false":
         return False
-    # Quoted strings
-    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
+    # FactStore writes JSON-escaped double-quoted scalars (including Unicode).
+    if s.startswith('"') and s.endswith('"'):
+        try:
+            return json.loads(s)
+        except ValueError:
+            return s[1:-1]
+    if s.startswith("'") and s.endswith("'"):
         return s[1:-1]
     # Integer
     if re.fullmatch(r"-?\d+", s):
@@ -196,7 +207,9 @@ def _parse_yaml_subset(text: str) -> dict:
 
         key, _, rest = line.partition(":")
         key = key.strip()
-        rest = rest.split("#", 1)[0].rstrip()  # strip inline comments
+        # Preserve hashes inside quoted text, including FactStore JSON strings.
+        quoted = re.match(r'''\s*("(?:\\.|[^"\\])*"|'[^']*')\s*(?:#.*)?$''', rest)
+        rest = quoted.group(1) if quoted else rest.split("#", 1)[0].rstrip()
         value_raw = rest.lstrip()
 
         if value_raw == "":

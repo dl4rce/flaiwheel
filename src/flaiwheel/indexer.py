@@ -109,7 +109,7 @@ class ModelMigration:
 
 DOC_TYPES = [
     "docs", "bugfix", "best-practice", "api",
-    "architecture", "changelog", "setup", "readme", "test",
+    "architecture", "changelog", "setup", "readme", "test", "infrastructure-fact",
 ]
 
 
@@ -566,6 +566,8 @@ class DocsIndexer:
     @staticmethod
     def _detect_type(path: str) -> str:
         p = path.lower()
+        if "infrastructure-facts" in Path(p).parts[:-1]:
+            return "infrastructure-fact"
         if "bugfix" in p or "bug-fix" in p:
             return "bugfix"
         if "best-practice" in p or "bestpractice" in p:
@@ -666,7 +668,7 @@ class DocsIndexer:
                 else:
                     provenance_updates = [chunk for chunk in chunks if any(
                         existing_provenance.get(chunk["id"], {}).get(key) != chunk["metadata"].get(key)
-                        for key in ("document_revision", "source_revision", "source_present")
+                        for key in ("document_revision", "source_revision", "source_present", "type")
                     )]
                     if provenance_updates:
                         self.collection.update(

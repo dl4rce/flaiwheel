@@ -5,12 +5,15 @@ from flaiwheel.indexer import DocsIndexer, DOC_TYPES
 
 class TestDocTypes:
     def test_all_expected_types_present(self):
-        expected = {"docs", "bugfix", "best-practice", "api", "architecture", "changelog", "setup", "readme", "test"}
+        expected = {"docs", "bugfix", "best-practice", "api", "architecture", "changelog", "setup", "readme", "test", "infrastructure-fact"}
         assert set(DOC_TYPES) == expected
 
 
 class TestDetectType:
     @pytest.mark.parametrize("path,expected", [
+        ("infrastructure-facts/fact-api-test.md", "infrastructure-fact"),
+        ("infrastructure-facts/fact-bugfix-architecture.md", "infrastructure-fact"),
+        ("docs/infrastructure-facts-guide.md", "docs"),
         ("bugfix-log/2026-01-01-fix.md", "bugfix"),
         ("bug-fix/fix.md", "bugfix"),
         ("best-practices/error-handling.md", "best-practice"),

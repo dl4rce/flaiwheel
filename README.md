@@ -85,7 +85,25 @@ Flaiwheel is a self-contained Docker service that operates on three levels:
 
 ---
 
-## 🚀 What’s New in v3.20.0 — Learn across projects, write locally
+## 🚀 What’s New in v3.21.0 — Local facts, explicit time, traceable relationships
+
+- **Structured infrastructure assertions** live as ordinary Markdown in `infrastructure-facts/`, with stable subject IDs, predicate/value, environment, evidence references and explicit timestamps. New facts are unverified, never automatically true.
+- **Valid time is not recorded time:** `valid_from`/`valid_to` are timezone-aware half-open intervals; unknown validity remains unknown. `as_of` excludes unknown starts and does not reconstruct what the system knew historically.
+- **Reviewable contradictions:** opt into single-valued predicates to find overlapping different values. Multiple addresses can be legitimate; candidates never invalidate facts automatically. A replacement adds a record/edge without inventing a migration date or closing earlier validity.
+- **Project-local graph assistance:** bounded inbound `depends_on`/`replaces` traversal identifies affected records. No separate graph database, cloud extraction or automatic entity merging is required.
+- **Facts panel and MCP tools:** create/list facts, filter temporal scope, inspect candidate conflicts and impact, and open the exact fact/source in Knowledge Health for an authorized review.
+
+### Facts workflow
+
+Use **Facts** in the existing Web UI, or MCP `create_knowledge_fact`, `list_knowledge_facts`, `fact_conflicts` and `fact_impact`. The Web API uses `/api/facts` plus `/conflicts` and `/impact`, always with an explicit project. Normal search supports type `infrastructure-fact` and shows lifecycle-derived verification.
+
+A stable subject such as `service:flaiwheel-production` identifies the service; its IP/endpoint is a changeable assertion value, not its identity. Supply evidence paths/revisions when available. They are references, not independent attestation. Creation persists a new record before indexing/push; any indexing or synchronization failure is reported separately.
+
+Current fact lists include active **unverified** assertions. Use Knowledge Health to verify or invalidate the exact revision. Historical lifecycle filtering and `as_of` validity filtering are independent: use both when looking up an old deprecated assertion at its known valid time. Ordinary YAML and generated JSON-valued frontmatter are supported; malformed facts fail explicitly rather than disappearing silently.
+
+**Limits:** this is a small explicit local knowledge graph, not autonomous truth discovery or a graph visualization platform. Conflict cardinality is selected per query, graph traversal is bounded/project-local, and no inferred claim is silently promoted. Preserve fact Markdown and review audit with the knowledge repository.
+
+## What’s New in v3.20.0 — Learn across projects, write locally
 
 - **Read-only shared bugfix knowledge:** an administrator-controlled matrix connects destination projects to explicitly opted-in source projects. Disabled by default; local results are always included.
 - **Directional, not transitive:** A reading B and B reading C does not grant A access to C. Normal document/type searches remain local; writes and active-project binding never change.
