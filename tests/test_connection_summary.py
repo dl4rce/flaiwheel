@@ -3,6 +3,7 @@ import json
 import inspect
 from pathlib import Path
 import subprocess
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 import pytest
@@ -41,6 +42,18 @@ def test_fastapi_native_telemetry_accepts_current_logger_call_shape():
     except ImportError:
         pytest.skip("OpenTelemetry is optional outside the full installation")
     inspect.signature(_logs.get_logger).bind("fastapi", "1.0.0", None)
+
+
+def test_local_embedding_function_uses_entrypoint_cache_when_present(tmp_path, monkeypatch):
+    from flaiwheel import __main__ as main
+    from flaiwheel.config import Config
+
+    cached = tmp_path / "sentence-transformers_all-MiniLM-L6-v2"
+    cached.mkdir()
+    monkeypatch.setenv("SENTENCE_TRANSFORMERS_HOME", str(tmp_path))
+    with patch("chromadb.utils.embedding_functions.SentenceTransformerEmbeddingFunction") as factory:
+        main._create_embedding_fn(Config(embedding_model="all-MiniLM-L6-v2"))
+    factory.assert_called_once_with(model_name=str(cached))
 
 
 @pytest.mark.parametrize("mode,url,bearer,ca,expected", [

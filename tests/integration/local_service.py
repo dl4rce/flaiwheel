@@ -182,6 +182,7 @@ class LocalService:
                 raise AssertionError("FLAIWHEEL_E2E_MODEL_CACHE is not a complete Hugging Face model cache")
             args += [
                 "--mount", f"type=bind,source={cache},target=/data/models/huggingface/hub/{cache.name},readonly",
+                "--mount", f"type=bind,source={cache},target=/data/models/huggingface/hub/models--all-MiniLM-L6-v2,readonly",
                 "--mount", f"type=bind,source={snapshot},target=/data/models/sentence-transformers_all-MiniLM-L6-v2,readonly",
             ]
             env_values.update({

@@ -22,6 +22,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Make operational access discoverable without expanding large configuration forms during routine knowledge work.
 - Remove public destinations that were not functioning and avoid leaving outdated paper versions in the footer.
 - Constrain the Chroma OpenTelemetry family below its incompatible 1.46 logger signature so fresh full installs resolve to a FastAPI-compatible API, not only machines with an older cached environment.
+- Reuse the entrypoint's persisted SentenceTransformers cache during runtime startup. Cached installations no longer repeat an external Hugging Face lookup merely because the configured model is named rather than addressed by its local path.
 
 ## [3.22.0] — 2026-12-01 — Task-focused administration and impact evidence
 
