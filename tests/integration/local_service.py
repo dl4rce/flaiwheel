@@ -184,6 +184,10 @@ class LocalService:
                 "--mount", f"type=bind,source={cache},target=/data/models/huggingface/hub/{cache.name},readonly",
                 "--mount", f"type=bind,source={snapshot},target=/data/models/sentence-transformers_all-MiniLM-L6-v2,readonly",
             ]
+            env_values.update({
+                "HF_HUB_OFFLINE": "1",
+                "TRANSFORMERS_OFFLINE": "1",
+            })
         if self.connection_mode == "remote":
             env_values.update({
                 "MCP_EXTERNAL_WEB_URL": f"https://127.0.0.1:{advertised_ports[0]}",
