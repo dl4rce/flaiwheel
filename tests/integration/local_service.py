@@ -173,6 +173,17 @@ class LocalService:
                 "--memory", "2500m", "--publish", publications[0],
                 "--publish", publications[1], "--volume", f"{self.volumes[0]}:/data",
                 "--volume", f"{self.volumes[1]}:/docs"]
+        model_cache = os.environ.get("FLAIWHEEL_E2E_MODEL_CACHE")
+        if model_cache:
+            cache = Path(model_cache).resolve()
+            revision = (cache / "refs" / "main").read_text(encoding="utf-8").strip()
+            snapshot = cache / "snapshots" / revision
+            if not revision or not snapshot.is_dir():
+                raise AssertionError("FLAIWHEEL_E2E_MODEL_CACHE is not a complete Hugging Face model cache")
+            args += [
+                "--mount", f"type=bind,source={cache},target=/data/models/huggingface/hub/{cache.name},readonly",
+                "--mount", f"type=bind,source={snapshot},target=/data/models/sentence-transformers_all-MiniLM-L6-v2,readonly",
+            ]
         if self.connection_mode == "remote":
             env_values.update({
                 "MCP_EXTERNAL_WEB_URL": f"https://127.0.0.1:{advertised_ports[0]}",
