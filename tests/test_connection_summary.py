@@ -1,5 +1,6 @@
 """Connection help is optional and reflects the actual endpoint, not its label."""
 import json
+import inspect
 from pathlib import Path
 import subprocess
 
@@ -32,6 +33,14 @@ def test_task_navigation_and_operations_are_both_reachable_without_expanding_set
     assert project_bar.find(id="top-version")
     assert project_bar.find(id="top-sync")
     assert project_bar.select_one('a[href="#maintenance-settings"]')
+
+
+def test_fastapi_native_telemetry_accepts_current_logger_call_shape():
+    try:
+        from opentelemetry import _logs
+    except ImportError:
+        pytest.skip("OpenTelemetry is optional outside the full installation")
+    inspect.signature(_logs.get_logger).bind("fastapi", "1.0.0", None)
 
 
 @pytest.mark.parametrize("mode,url,bearer,ca,expected", [

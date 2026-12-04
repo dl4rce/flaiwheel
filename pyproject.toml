@@ -65,6 +65,13 @@ full = [
     # chromadb resolves to 1.x despite the >=0.5.0 floor — the vectorstore is
     # the one dependency whose breaking change costs a full re-index, so cap it.
     "chromadb>=0.5.0,<2.0.0",
+    # OpenTelemetry 1.46 made get_logger()'s version argument keyword-only while
+    # FastAPI's current native telemetry middleware still passes it positionally.
+    # Keep the complete Chroma telemetry family on the tested pre-1.46 API until
+    # FastAPI and OpenTelemetry resolve that 1.x compatibility break.
+    "opentelemetry-api>=1.39.1,<1.46.0",
+    "opentelemetry-sdk>=1.39.1,<1.46.0",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.39.1,<1.46.0",
     "sentence-transformers>=3.0.0,<7.0.0",
 ]
 openai = ["openai>=1.0.0,<3.0.0"]
