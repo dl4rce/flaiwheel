@@ -1,7 +1,9 @@
 """Connection help is optional and reflects the actual endpoint, not its label."""
 import json
+import inspect
 from pathlib import Path
 import subprocess
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 import pytest
@@ -17,6 +19,41 @@ def test_client_instructions_are_closed_and_address_is_visible():
     assert soup.find(id="config-copilot").find_parent("details", id="connection-setup")
     assert instructions.find(id="connection-trust").name == "details"
     assert instructions.find(id="connection-auth-help").name == "details"
+
+
+def test_task_navigation_and_operations_are_both_reachable_without_expanding_settings():
+    soup = BeautifulSoup(TEMPLATE.read_text(), "html.parser")
+    nav = soup.select_one('nav[aria-label="Page sections"]')
+    links = {link.get_text(" ", strip=True): link.get("href") for link in nav.find_all("a")}
+    assert links["Impact"] == "#impact-panel"
+    assert links["Operations"] == "#maintenance-settings"
+    assert soup.find(id="maintenance-settings").name == "details"
+    assert not soup.find(id="maintenance-settings").has_attr("open")
+    project_bar = soup.select_one(".project-bar")
+    assert project_bar.find(id="top-health")
+    assert project_bar.find(id="top-version")
+    assert project_bar.find(id="top-sync")
+    assert project_bar.select_one('a[href="#maintenance-settings"]')
+
+
+def test_fastapi_native_telemetry_accepts_current_logger_call_shape():
+    try:
+        from opentelemetry import _logs
+    except ImportError:
+        pytest.skip("OpenTelemetry is optional outside the full installation")
+    inspect.signature(_logs.get_logger).bind("fastapi", "1.0.0", None)
+
+
+def test_local_embedding_function_uses_entrypoint_cache_when_present(tmp_path, monkeypatch):
+    from flaiwheel import __main__ as main
+    from flaiwheel.config import Config
+
+    cached = tmp_path / "sentence-transformers_all-MiniLM-L6-v2"
+    cached.mkdir()
+    monkeypatch.setenv("SENTENCE_TRANSFORMERS_HOME", str(tmp_path))
+    with patch("chromadb.utils.embedding_functions.SentenceTransformerEmbeddingFunction") as factory:
+        main._create_embedding_fn(Config(embedding_model="all-MiniLM-L6-v2"))
+    factory.assert_called_once_with(model_name=str(cached))
 
 
 @pytest.mark.parametrize("mode,url,bearer,ca,expected", [

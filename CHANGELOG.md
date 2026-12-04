@@ -7,6 +7,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.22.1] — 2026-12-04 — Clearer navigation and onboarding
+
+### Changed
+
+- Keep the Flaiwheel Web UI task-first while adding sticky section navigation, an Impact link and an immediately reachable Operations shortcut.
+- Add a compact project bar with version, health and synchronization status, while keeping the full maintenance controls below normal search/review workflows.
+- Move historical and local-only search scope into a closed “Search options” disclosure and replace the status emoji logo with the brand mark.
+- Reduce README onboarding from release-history-first to Quick Start-first, with explicit platform, data-flow, impact and tenant-isolation limits. Historical detail now points to the changelog instead of dominating the main documentation.
+- Simplify the public homepage, move installation earlier, compact secondary product content, and remove nonworking Research and footer historical-whitepaper links. Current v1.8 downloads and GitHub Pages hosting remain intact.
+
+### Fixed
+
+- Make operational access discoverable without expanding large configuration forms during routine knowledge work.
+- Remove public destinations that were not functioning and avoid leaving outdated paper versions in the footer.
+- Constrain the Chroma OpenTelemetry family below its incompatible 1.46 logger signature so fresh full installs resolve to a FastAPI-compatible API, not only machines with an older cached environment.
+- Reuse the entrypoint's persisted SentenceTransformers cache during runtime startup. Cached installations no longer repeat an external Hugging Face lookup merely because the configured model is named rather than addressed by its local path.
+
 ## [3.22.0] — 2026-12-01 — Task-focused administration and impact evidence
 
 ### Added

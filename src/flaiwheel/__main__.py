@@ -10,6 +10,7 @@ Web-UI in a background thread, MCP SSE server in the main thread.
 Supports multiple projects via ProjectRegistry.
 """
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -59,8 +60,13 @@ def _create_embedding_fn(config: Config):
     """Create a single embedding function to share across all projects."""
     from chromadb.utils import embedding_functions
     if config.embedding_provider == "local":
+        model_name = config.embedding_model
+        cache_home = Path(os.environ.get("SENTENCE_TRANSFORMERS_HOME", "/data/models"))
+        cached_model = cache_home / ("sentence-transformers_" + model_name.replace("/", "__"))
+        if cached_model.is_dir():
+            model_name = str(cached_model)
         return embedding_functions.SentenceTransformerEmbeddingFunction(
-            model_name=config.embedding_model
+            model_name=model_name
         )
     return embedding_functions.OpenAIEmbeddingFunction(
         api_key=config.openai_api_key,
