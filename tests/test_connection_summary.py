@@ -19,6 +19,21 @@ def test_client_instructions_are_closed_and_address_is_visible():
     assert instructions.find(id="connection-auth-help").name == "details"
 
 
+def test_task_navigation_and_operations_are_both_reachable_without_expanding_settings():
+    soup = BeautifulSoup(TEMPLATE.read_text(), "html.parser")
+    nav = soup.select_one('nav[aria-label="Page sections"]')
+    links = {link.get_text(" ", strip=True): link.get("href") for link in nav.find_all("a")}
+    assert links["Impact"] == "#impact-panel"
+    assert links["Operations"] == "#maintenance-settings"
+    assert soup.find(id="maintenance-settings").name == "details"
+    assert not soup.find(id="maintenance-settings").has_attr("open")
+    project_bar = soup.select_one(".project-bar")
+    assert project_bar.find(id="top-health")
+    assert project_bar.find(id="top-version")
+    assert project_bar.find(id="top-sync")
+    assert project_bar.select_one('a[href="#maintenance-settings"]')
+
+
 @pytest.mark.parametrize("mode,url,bearer,ca,expected", [
     ("legacy", "https://server.example:8081/sse", False, "/api/connection/ca.pem", "No MCP bearer configured"),
     ("remote", "https://server.example/sse", True, None, "Bearer token required"),

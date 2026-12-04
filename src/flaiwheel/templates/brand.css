@@ -85,13 +85,46 @@ header .logo {
     height: 52px;
     border: 1px solid #6c3e80;
     border-radius: 16px;
-    background: linear-gradient(135deg, #35203e, #201c35);
-    font-size: 28px;
+    background: linear-gradient(135deg, #6e0a83, #9a3f20);
+    color: #fff;
+    font-size: 31px;
+    font-style: italic;
+    font-weight: 800;
+    box-shadow: 0 0 30px rgb(255 0 255 / 10%);
 }
 header h1 { font-size: clamp(24px, 3vw, 30px); letter-spacing: -.04em; font-weight: 750; }
 header .subtitle { max-width: 65ch; color: var(--text-dim); }
 .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .grid > *, .form-row > *, .card, .model-info { min-width: 0; }
+.page-nav {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    margin-inline: calc(clamp(16px, 3vw, 40px) * -1);
+    padding: 12px clamp(16px, 3vw, 40px);
+    gap: 8px 18px;
+    background: rgb(10 10 15 / 94%);
+    border-block: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+}
+.page-nav a {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-dim);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+}
+.page-nav a:hover, .page-nav a:focus-visible { color: var(--text); }
+.project-bar { align-items: center; }
+.project-bar > div:first-child { min-width: 0; }
+.top-status { margin-left: auto; justify-content: flex-end; }
+.top-status-item { white-space: nowrap; }
+.top-operations-link { min-height: 36px; padding: 7px 12px; font-size: 12px; }
+.search-options { margin-block: 12px 0; }
+.search-options > label { display: inline-flex; align-items: center; gap: 8px; margin-right: 18px; }
+.search-options > .hint { margin-bottom: 12px; }
 .card {
     padding: clamp(20px, 2.4vw, 30px);
     border: 1px solid var(--border);
@@ -231,6 +264,12 @@ header .subtitle { max-width: 65ch; color: var(--text-dim); }
     .card > div:has(> #project-selector) { width: 100%; min-width: 0; }
     .btn-row > .btn { flex: 1 1 140px; }
     .toast { width: 100%; }
+    .page-nav { top: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+    .page-nav a { flex: 0 0 auto; }
+    .project-bar > div:first-child { flex: 1 1 100%; }
+    .project-bar > div:first-child select { flex: 1; }
+    .top-status { width: 100%; margin-left: 0; justify-content: flex-start; }
+    .top-operations-link { margin-left: auto; }
 }
 /* Task-focused panels share disclosure, summary and form contracts. */
 :is(#knowledge-panel, #facts-panel, #impact-panel, #bugfix-sharing-panel) { margin-bottom: 24px; }

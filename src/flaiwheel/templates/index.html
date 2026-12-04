@@ -217,13 +217,16 @@
         .skip-nav { position: absolute; left: -10000px; }
         .skip-nav:focus { position: static; }
         .page-nav { display: flex; flex-wrap: wrap; gap: 20px; margin-bottom: 24px; }
+        .top-status { display: flex; align-items: center; gap: 12px; margin-left: auto; flex-wrap: wrap; }
+        .top-status-item { font-size: 12px; color: var(--text-dim); }
+        .top-status-item strong { color: var(--text); font-weight: 600; }
     </style>
 </head>
 <body>
     <a class="skip-nav" href="#search">Skip to search</a>
     <div class="container">
         <header id="overview" tabindex="-1">
-            <span class="logo">&#128269;</span>
+            <span class="logo" aria-hidden="true">f</span>
             <div>
                 <h1>Flaiwheel</h1>
                 <div class="subtitle">Flywheel with AI, for AI – self-improving knowledge base</div>
@@ -235,17 +238,24 @@
             <a href="#knowledge-health">Needs attention</a>
             <a href="#bugfix-sharing-panel">Project learning</a>
             <a href="#facts-panel">System information</a>
+            <a href="#impact-panel">Impact</a>
             <a href="#connection">Connections</a>
-            <a href="#maintenance-settings" onclick="document.getElementById('maintenance-settings').open = true">Settings</a>
+            <a href="#maintenance-settings" onclick="document.getElementById('maintenance-settings').open = true">Operations</a>
         </nav>
 
         <!-- Project Selector -->
-        <div class="card" style="margin-bottom: 24px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+        <div class="card project-bar" style="margin-bottom: 24px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:8px;">
-                <span style="font-size:16px; font-weight:600;">Project:</span>
+                <label for="project-selector" style="font-size:16px; font-weight:600;">Project</label>
                 <select id="project-selector" onchange="switchProject()" style="padding:8px 14px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px; color:var(--text); font-size:14px; min-width:200px;"></select>
             </div>
             <button class="btn btn-ghost" onclick="showAddProjectModal()">+ Add Project</button>
+            <div class="top-status" aria-live="polite">
+                <span class="top-status-item"><strong id="top-health">Checking</strong> health</span>
+                <span class="top-status-item">v<strong id="top-version">—</strong></span>
+                <span class="top-status-item">sync <strong id="top-sync">—</strong></span>
+                <a class="btn btn-ghost top-operations-link" href="#maintenance-settings" onclick="document.getElementById('maintenance-settings').open = true">Operations</a>
+            </div>
             <button class="btn btn-danger" onclick="removeCurrentProject()" id="btn-remove-project" style="margin-left:auto; padding:6px 14px; font-size:12px;">Remove</button>
         </div>
 
@@ -315,13 +325,16 @@
                 </select>
                 <button class="btn btn-primary" onclick="testSearch()">Search</button>
             </div>
-            <label style="display:block; margin-top:12px;">
-                <input type="checkbox" id="search-historical" onchange="updateSearchHistoryWarning()"> Include historical knowledge
-            </label>
-            <label style="display:block; margin-top:12px;">
-                <input type="checkbox" id="search-local-only" onchange="updateSearchHistoryWarning()" aria-describedby="search-local-help"> Local-only bugfix search
-            </label>
-            <p id="search-local-help" class="hint">Bugfix searches include explicitly shared sources by default. Local-only searches only the selected project. Historical bugfix search requires this explicit local scope.</p>
+            <details class="progressive-details search-options">
+                <summary>Search options</summary>
+                <label>
+                    <input type="checkbox" id="search-historical" onchange="updateSearchHistoryWarning()"> Include historical knowledge
+                </label>
+                <label>
+                    <input type="checkbox" id="search-local-only" onchange="updateSearchHistoryWarning()" aria-describedby="search-local-help"> Local-only bugfix search
+                </label>
+                <p id="search-local-help" class="hint">Bugfix searches include explicitly shared sources by default. Local-only searches only the selected project. Historical bugfix search requires this explicit local scope.</p>
+            </details>
             <p id="search-history-warning" role="status" hidden style="color:var(--warning);">Historical results may be outdated, superseded, or unverified. Do not treat them as current guidance.</p>
             <div id="search-results" style="margin-top:16px;"></div>
         </div>
@@ -956,6 +969,15 @@
             document.getElementById('health-git').innerHTML =
                 (h.git_commit || '–') + (h.git_branch ? ' <span style="color:var(--text-dim)">(' + h.git_branch + ')</span>' : '');
             document.getElementById('health-version').textContent = h.version || '–';
+            document.getElementById('top-health').textContent = h.status === 'ok' ? 'Healthy' : 'Needs attention';
+            document.getElementById('top-health').style.color = h.status === 'ok' ? 'var(--success)' : 'var(--warning)';
+            document.getElementById('top-version').textContent = h.version || '—';
+            document.getElementById('top-sync').textContent = h.last_pull_ok === false || h.last_push_ok === false
+                ? 'needs review'
+                : (h.divergence_status === 'synced' ? 'synced' : timeAgo(h.last_pull_at));
+            document.getElementById('top-sync').style.color = h.last_pull_ok === false || h.last_push_ok === false
+                ? 'var(--warning)'
+                : 'var(--text)';
 
             var total = h.searches_total || 0;
             var hits = h.searches_hits || 0;
@@ -997,10 +1019,10 @@
                 if (!migrationPollTimer) startMigrationPolling();
             }
 
-            document.querySelector('.container header .logo').innerHTML =
-                h.status === 'ok' ? '&#128994;' : '&#128308;';
         } catch (e) {
-            document.querySelector('.container header .logo').innerHTML = '&#128308;';
+            document.getElementById('top-health').textContent = 'Unavailable';
+            document.getElementById('top-health').style.color = 'var(--danger)';
+            document.getElementById('top-sync').textContent = 'unknown';
         }
     }
 
