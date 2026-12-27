@@ -97,10 +97,14 @@ Restart the client if its MCP integration does not appear immediately. The Web
 Connection guide contains client-specific snippets and the authoritative profile
 summary.
 
-## Current release: v3.22.1
+## Current release: v3.22.2
 
-The current patch release, **v3.22.1**, keeps the v3.22 task-focused feature set
-while making the Web UI, homepage and GitHub onboarding easier to scan:
+The current patch release, **v3.22.2**, requires pypdf 7.2.0 or later (below
+8.0.0) to address [CVE-2026-150312](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w),
+a PDF parsing excessive-memory-use vulnerability. Existing installations must
+upgrade or rebuild their environment to receive the patched dependency.
+
+The v3.22 task-focused feature set includes:
 
 - **Needs attention first:** Knowledge Health starts from a bounded attention queue;
   full text, evidence and history are opened on demand, up to 25 UI rows per page.
@@ -120,7 +124,7 @@ while making the Web UI, homepage and GitHub onboarding easier to scan:
   README puts Quick Start, data boundaries and current behavior before history.
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete release history and the
-[v3.22.1 release](https://github.com/dl4rce/flaiwheel/releases/tag/v3.22.1) for the
+[v3.22.2 release](https://github.com/dl4rce/flaiwheel/releases/tag/v3.22.2) for the
 release artifact. The current **Whitepaper v1.8** is available as
 [PDF](docs/whitepapers/flaiwheel_whitepaper_volker_geith_v1.8.pdf) and
 [editable DOCX](docs/whitepapers/flaiwheel_whitepaper_volker_geith_v1.8.docx).

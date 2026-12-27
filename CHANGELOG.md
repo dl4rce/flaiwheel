@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.22.2] — 2026-12-27 — PDF security update
+
+### Security
+
+- Require `pypdf>=7.2.0,<8.0.0` to address [CVE-2026-150312](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w), which can cause excessive memory use when processing crafted PDF CMaps. Existing installations must upgrade or rebuild their environment to receive the patched dependency.
+
 ## [3.22.1] — 2026-12-04 — Clearer navigation and onboarding
 
 ### Changed
